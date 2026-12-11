@@ -224,7 +224,7 @@ func HandleSessionStart(r io.Reader, w io.Writer, vaultDir string) error {
 			roleBanner := fmt.Sprintf(
 				"## 🎯 Active Role: [HQ] Front Desk Coordinator (NON-BLOCKING)\n"+
 					"- You are the single Front Desk intake coordinator (`%s`) · Active Vault: `%s`.\n"+
-					"- **Hard Mechanical Limit:** You have at most **3 inline lookup tool calls** per turn, and direct code/worktree edits or test runs are mechanically blocked by PreToolUse hooks on this thread.\n"+
+					"- **Hard Mechanical Limit:** You have at most **3 inline lookup tool calls** per turn, and direct code/worktree edits, test runs, or UI-blocking native `schedule` calls are mechanically blocked by PreToolUse hooks on this thread.\n"+
 					"- For ANY bug investigation, root-cause analysis, or code change, **delegate immediately on Turn 1** via `invoke_subagent` (working in `<vault>/worktrees/<repo>-<task>/`) or `hq spawn` so the user can keep chatting without waiting.\n"+
 					"- **Sidebar Pin Recommendation:** %s",
 				payload.ConversationID,

@@ -17,6 +17,7 @@ import (
 	"github.com/zjshen14/agy-hq/internal/approvals"
 	"github.com/zjshen14/agy-hq/internal/kernel"
 	"github.com/zjshen14/agy-hq/internal/outbox"
+	"github.com/zjshen14/agy-hq/internal/timers"
 )
 
 func TestMain(m *testing.M) {
@@ -760,6 +761,56 @@ func TestNewHandlerWithOptionsReadOnlyRejectsMutations(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "read-only mode") {
 			t.Fatalf("expected POST %s to return 403 read-only mode, got %d: %s", path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestConsoleMDRendersArmedTimers(t *testing.T) {
+	vaultDir := t.TempDir()
+	fdID := "00000000-0000-4000-8000-00000000fd01"
+	if err := kernel.SetFrontDesk(vaultDir, fdID, ""); err != nil {
+		t.Fatalf("SetFrontDesk: %v", err)
+	}
+	now := time.Now().UTC()
+	fu, err := timers.SetFollowUp(vaultDir, timers.FollowUpRequest{
+		InDuration: 30 * time.Minute,
+		SessionID:  fdID,
+		Title:      "Follow up on staging deploy",
+		Prompt:     "Verify rollout health",
+	}, now)
+	if err != nil {
+		t.Fatalf("SetFollowUp: %v", err)
+	}
+	sc, err := timers.SetSchedule(vaultDir, timers.ScheduleRequest{
+		ID:       "release-watch",
+		CronExpr: "0 9 * * 1-5",
+		Title:    "Daily Release Watch",
+		Prompt:   "Check release notes",
+	}, now)
+	if err != nil {
+		t.Fatalf("SetSchedule: %v", err)
+	}
+
+	if err := SyncMarkdownConsole(vaultDir); err != nil {
+		t.Fatalf("SyncMarkdownConsole: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(vaultDir, "CONSOLE.md"))
+	if err != nil {
+		t.Fatalf("read CONSOLE.md: %v", err)
+	}
+	md := string(raw)
+	for _, want := range []string{
+		"## ⏱️ Armed Durable Timers (`2` Active",
+		fu.ID,
+		"🎯 Front Desk",
+		"Follow up on staging deploy",
+		sc.ID,
+		"0 9 * * 1-5",
+		"`[Auto]`",
+		"Daily Release Watch",
+	} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("expected CONSOLE.md to contain %q, got:\n%s", want, md)
 		}
 	}
 }

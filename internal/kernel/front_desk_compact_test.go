@@ -427,3 +427,53 @@ func TestCompactFallbacksNeverSendRawSlashCompact(t *testing.T) {
 		}
 	})
 }
+
+func TestFrontDeskTimerWakeupUsesWhenIdleStrategy(t *testing.T) {
+	vaultDir := t.TempDir()
+	fdID := "fd-timer-when-idle-1"
+	otherID := "task-timer-regular-2"
+	if err := SetFrontDesk(vaultDir, fdID, ""); err != nil {
+		t.Fatalf("SetFrontDesk: %v", err)
+	}
+	now := time.Now().UTC()
+
+	// 1. Timer event targeting Front Desk uses LSDeliveryStrategyWhenIdle (and never compacts).
+	if _, _, err := events.Enqueue(vaultDir, events.Event{
+		Source:    "timer",
+		DedupKey:  "timer:fd-1",
+		ScopeKey:  "session:" + fdID,
+		SessionID: fdID,
+		Title:     "Front Desk reminder",
+		Prompt:    "Check status",
+	}, now); err != nil {
+		t.Fatalf("enqueue fd timer: %v", err)
+	}
+	// 2. Timer event targeting a regular task conversation uses default delivery strategy.
+	if _, _, err := events.Enqueue(vaultDir, events.Event{
+		Source:    "timer",
+		DedupKey:  "timer:other-1",
+		ScopeKey:  "session:" + otherID,
+		SessionID: otherID,
+		Title:     "Task reminder",
+		Prompt:    "Check task",
+	}, now); err != nil {
+		t.Fatalf("enqueue task timer: %v", err)
+	}
+
+	acts, err := DispatchPendingEvents(vaultDir, now, true)
+	if err != nil {
+		t.Fatalf("DispatchPendingEvents: %v", err)
+	}
+	joined := strings.Join(acts, "\n")
+	if !strings.Contains(joined, "strategy="+LSDeliveryStrategyWhenIdle) || !strings.Contains(joined, fdID) {
+		t.Fatalf("expected Front Desk timer dispatch to use WhenIdle strategy, got:\n%s", joined)
+	}
+	if strings.Contains(joined, "compact+when_idle") {
+		t.Fatalf("timer wakeup must never trigger compaction, got:\n%s", joined)
+	}
+	for _, a := range acts {
+		if strings.Contains(a, otherID) && strings.Contains(a, LSDeliveryStrategyWhenIdle) {
+			t.Fatalf("expected non-Front-Desk timer to use default strategy, got: %s", a)
+		}
+	}
+}

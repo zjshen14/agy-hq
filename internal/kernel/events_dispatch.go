@@ -402,6 +402,10 @@ func DispatchPendingEvents(vaultDir string, now time.Time, dryRun bool) ([]strin
 						delivOpts.CompactMinPlannerSteps = v
 					}
 				}
+			} else if head.Source == "timer" {
+				if fd, ok := GetFrontDesk(vaultDir); ok && strings.EqualFold(strings.TrimSpace(fd.ConversationID), strings.TrimSpace(batch.SessionID)) {
+					delivOpts.DeliveryStrategy = LSDeliveryStrategyWhenIdle
+				}
 			}
 			out, delivErr := DeliverMessageToSessionWithOptions(vaultDir, batch.SessionID, batch.Title, batch.Prompt, dryRun, delivOpts)
 			if delivErr != nil {

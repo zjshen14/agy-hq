@@ -1,7 +1,7 @@
 # Declarative Core OS Harness Schedules & Inbox Routing Rules
 # Note: Keep triggers.yaml strictly for Core Harness OS background daemons
-# and high-frequency 0-token Go/CLI gatekeepers. User-requested watches and
-# reminders should use Antigravity's native `schedule` tool in conversation.
+# and high-frequency 0-token Go/CLI gatekeepers. User-requested agent watches
+# and follow-ups should use `hq timers set` (or `gcalendar` for human reminders).
 schedules:
   - id: gmail-inbox-watch
     cron: "CRON_TZ=America/Los_Angeles */15 7-22 * * *"

@@ -75,4 +75,38 @@ func TestFollowUpAndScheduleTimersFireIntoEventInbox(t *testing.T) {
 	if len(armedSched) != 1 || armedSched[0].DueAt != "2026-11-14T17:00:00Z" {
 		t.Fatalf("expected schedule timer to advance DueAt to 17:00:00Z, got %+v", armedSched)
 	}
+
+	// 6. Recurring Schedule timer targeting a specific SessionID preserves SessionID on fire & resets DueAt when cron changes.
+	sessSched, err := SetSchedule(vaultDir, ScheduleRequest{
+		ID:              "watchlist-check",
+		CronExpr:        "30 16 * * *",
+		SessionID:       "00000000-0000-0000-0000-000000000002",
+		Prompt:          "Check watchlist updates",
+		CreatedByConvID: "00000000-0000-0000-0000-000000000002",
+	}, now)
+	if err != nil {
+		t.Fatalf("SetSchedule with SessionID: %v", err)
+	}
+	if sessSched.SessionID != "00000000-0000-0000-0000-000000000002" || sessSched.ScopeKey != "session:00000000-0000-0000-0000-000000000002" {
+		t.Fatalf("unexpected session schedule timer: %+v", sessSched)
+	}
+	firedSess, err := EvaluateDue(vaultDir, time.Date(2026, 11, 14, 16, 30, 5, 0, time.UTC))
+	if err != nil || len(firedSess) != 1 {
+		t.Fatalf("expected session schedule timer to fire at 16:30:05Z, got %d (%v)", len(firedSess), err)
+	}
+	if firedSess[0].SessionID != "00000000-0000-0000-0000-000000000002" || firedSess[0].Source != "timer" {
+		t.Fatalf("unexpected fired session schedule event: %+v", firedSess[0])
+	}
+	if firedSess[0].Prompt == "Check watchlist updates" {
+		t.Fatalf("expected session watch wakeup banner on fired schedule event, got raw prompt")
+	}
+	updatedSched, err := SetSchedule(vaultDir, ScheduleRequest{
+		ID:        "watchlist-check",
+		CronExpr:  "15 17 * * *",
+		SessionID: "00000000-0000-0000-0000-000000000002",
+		Prompt:    "Check watchlist updates",
+	}, time.Date(2026, 11, 14, 16, 35, 0, 0, time.UTC))
+	if err != nil || updatedSched.DueAt != "2026-11-14T17:15:00Z" {
+		t.Fatalf("expected updated cron to recompute DueAt to 17:15:00Z, got %+v (%v)", updatedSched, err)
+	}
 }

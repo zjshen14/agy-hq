@@ -16,6 +16,7 @@ import (
 	"github.com/zjshen14/agy-hq/internal/approvals"
 	"github.com/zjshen14/agy-hq/internal/connector"
 	"github.com/zjshen14/agy-hq/internal/events"
+	"github.com/zjshen14/agy-hq/internal/kernel"
 	"github.com/zjshen14/agy-hq/internal/taint"
 )
 
@@ -458,5 +459,33 @@ func TestStatusCLIJSONAndQuiet(t *testing.T) {
 	stdout, stderr, code = runStatus([]string{"ANTIGRAVITY_CONVERSATION_ID=" + taintedConv}, "status", "--json")
 	if code == 0 || stdout != "" || !strings.Contains(stderr, "quarantined") {
 		t.Fatalf("tainted status --json: code=%d stdout=%q stderr=%q (want non-zero exit, empty stdout, quarantined stderr)", code, stdout, stderr)
+	}
+}
+
+func TestResolveTimerSessionArg(t *testing.T) {
+	vaultDir := t.TempDir()
+	fdID := "00000000-0000-4000-8000-00000000fd09"
+	if err := kernel.SetFrontDesk(vaultDir, fdID, ""); err != nil {
+		t.Fatalf("SetFrontDesk: %v", err)
+	}
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "conv-self-1234")
+
+	if got, err := resolveTimerSessionArg(vaultDir, "", false); err != nil || got != "" {
+		t.Fatalf("schedule default session: got %q err=%v, want empty", got, err)
+	}
+	if got, err := resolveTimerSessionArg(vaultDir, "", true); err != nil || got != "conv-self-1234" {
+		t.Fatalf("follow_up default session: got %q err=%v, want conv-self-1234", got, err)
+	}
+	if got, err := resolveTimerSessionArg(vaultDir, "self", false); err != nil || got != "conv-self-1234" {
+		t.Fatalf("self alias: got %q err=%v, want conv-self-1234", got, err)
+	}
+	if got, err := resolveTimerSessionArg(vaultDir, "front-desk", false); err != nil || got != fdID {
+		t.Fatalf("front-desk alias: got %q err=%v, want %s", got, err, fdID)
+	}
+	if got, err := resolveTimerSessionArg(vaultDir, "explicit-conv", false); err != nil || got != "explicit-conv" {
+		t.Fatalf("explicit conv: got %q err=%v, want explicit-conv", got, err)
+	}
+	if _, err := resolveTimerSessionArg(t.TempDir(), "front-desk", false); err == nil {
+		t.Fatalf("expected error for front-desk alias when no Front Desk lease exists")
 	}
 }

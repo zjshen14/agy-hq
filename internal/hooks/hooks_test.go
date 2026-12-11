@@ -2839,3 +2839,123 @@ func TestHandleSessionStart_CrossRepoSharedKeywordIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestFrontDeskScheduleGuardrail(t *testing.T) {
+	vaultDir := t.TempDir()
+	fdConv := "fd-sched-guard-1"
+	taskConv := "task-sched-guard-2"
+	if err := kernel.SetFrontDesk(vaultDir, fdConv, ""); err != nil {
+		t.Fatalf("SetFrontDesk: %v", err)
+	}
+	triggersYAML := `schedules:
+  - id: morning-brief
+    cron: "CRON_TZ=America/Los_Angeles 30 7 * * *"
+    mode: front_desk_cron
+    skill: morning-brief
+  - id: disabled-job
+    cron: "0 12 * * *"
+    mode: front_desk_cron
+    enabled: false
+    skill: morning-brief
+`
+	if err := os.WriteFile(filepath.Join(vaultDir, "triggers.yaml"), []byte(triggersYAML), 0o600); err != nil {
+		t.Fatalf("write triggers.yaml: %v", err)
+	}
+
+	callSchedule := func(convID string, args map[string]interface{}) string {
+		t.Helper()
+		payload, _ := json.Marshal(map[string]interface{}{
+			"conversationId": convID,
+			"toolCall": map[string]interface{}{
+				"name": "schedule",
+				"args": args,
+			},
+		})
+		var out bytes.Buffer
+		if err := HandlePreToolUse(bytes.NewReader(payload), &out, vaultDir); err != nil {
+			t.Fatalf("HandlePreToolUse: %v", err)
+		}
+		return out.String()
+	}
+
+	// 1. Daemon inactive: DurationSeconds timer on Front Desk is ALWAYS blocked.
+	if out := callSchedule(fdConv, map[string]interface{}{
+		"DurationSeconds": 60,
+		"Prompt":          "Wait for subagent",
+	}); !strings.Contains(out, `"decision":"deny"`) || !strings.Contains(out, "hq timers set") {
+		t.Fatalf("expected Front Desk DurationSeconds timer denied with hq timers hint, got: %s", out)
+	}
+
+	// 2. Daemon inactive: non-daemon cron on Front Desk is blocked even if cron matches triggers.yaml.
+	if out := callSchedule(fdConv, map[string]interface{}{
+		"CronExpression": "30 7 * * *",
+		"IsDaemon":       false,
+		"Prompt":         "Morning Brief",
+	}); !strings.Contains(out, `"decision":"deny"`) {
+		t.Fatalf("expected Front Desk non-daemon schedule denied, got: %s", out)
+	}
+
+	// 3. Daemon inactive: ad-hoc cron on Front Desk is blocked even with IsDaemon=true and prompt spoofing a declared ID.
+	if out := callSchedule(fdConv, map[string]interface{}{
+		"CronExpression": "0 9 * * *",
+		"IsDaemon":       true,
+		"Prompt":         "Check morning-brief ad-hoc",
+	}); !strings.Contains(out, `"decision":"deny"`) || !strings.Contains(out, "gcalendar") {
+		t.Fatalf("expected Front Desk ad-hoc cron denied with replacement hint, got: %s", out)
+	}
+
+	// 4. Daemon inactive: disabled triggers.yaml schedule on Front Desk is blocked.
+	if out := callSchedule(fdConv, map[string]interface{}{
+		"CronExpression": "0 12 * * *",
+		"IsDaemon":       true,
+		"Prompt":         "disabled-job",
+	}); !strings.Contains(out, `"decision":"deny"`) {
+		t.Fatalf("expected disabled triggers.yaml schedule denied on Front Desk, got: %s", out)
+	}
+
+	// 5. Daemon inactive: enabled triggers.yaml schedule with IsDaemon=true on Front Desk is allowed (offline fallback).
+	if out := callSchedule(fdConv, map[string]interface{}{
+		"CronExpression": "30 7 * * *",
+		"IsDaemon":       true,
+		"Prompt":         "[hq-trigger:core/morning-brief] Run /morning-brief",
+	}); !strings.Contains(out, `"decision":"allow"`) {
+		t.Fatalf("expected offline fallback declared IsDaemon=true schedule allowed on Front Desk, got: %s", out)
+	}
+
+	// 6. Regular non-Front-Desk Task conversation: both DurationSeconds and ad-hoc cron remain allowed.
+	if out := callSchedule(taskConv, map[string]interface{}{
+		"DurationSeconds": 90,
+		"Prompt":          "Swarm monitor tick",
+	}); !strings.Contains(out, `"decision":"allow"`) {
+		t.Fatalf("expected non-Front-Desk DurationSeconds schedule allowed, got: %s", out)
+	}
+	if out := callSchedule(taskConv, map[string]interface{}{
+		"CronExpression": "0 9 * * 1-5",
+		"IsDaemon":       true,
+		"Prompt":         "Task watch",
+	}); !strings.Contains(out, `"decision":"allow"`) {
+		t.Fatalf("expected non-Front-Desk cron schedule allowed, got: %s", out)
+	}
+
+	// 7. Daemon ACTIVE: ALL schedule calls on Front Desk are blocked (including declared triggers.yaml + IsDaemon=true).
+	daemonDir := filepath.Join(vaultDir, "memory")
+	_ = os.MkdirAll(daemonDir, 0o755)
+	daemonJSON := fmt.Sprintf(`{"pid":%d,"startedAt":"%s"}`, os.Getpid(), time.Now().UTC().Format(time.RFC3339))
+	if err := os.WriteFile(filepath.Join(daemonDir, "daemon.json"), []byte(daemonJSON), 0o600); err != nil {
+		t.Fatalf("write daemon.json: %v", err)
+	}
+	if out := callSchedule(fdConv, map[string]interface{}{
+		"CronExpression": "30 7 * * *",
+		"IsDaemon":       true,
+		"Prompt":         "[hq-trigger:core/morning-brief] Run /morning-brief",
+	}); !strings.Contains(out, `"decision":"deny"`) || !strings.Contains(out, "hq daemon") {
+		t.Fatalf("expected Front Desk schedule denied when hq daemon is active, got: %s", out)
+	}
+	// Non-Front-Desk conversation remains unaffected even when hq daemon is active.
+	if out := callSchedule(taskConv, map[string]interface{}{
+		"DurationSeconds": 90,
+		"Prompt":          "Swarm monitor tick",
+	}); !strings.Contains(out, `"decision":"allow"`) {
+		t.Fatalf("expected non-Front-Desk schedule allowed when hq daemon is active, got: %s", out)
+	}
+}

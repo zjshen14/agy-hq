@@ -522,6 +522,13 @@ func handlePreToolUse(r io.Reader, w io.Writer, vaultDir string, mutatedConsole 
 		if ctx.isUnattendedOrDescendant() {
 			return writePreToolDeny(w, "Blocked by agy-hq Unattended [Auto] policy: background [Auto] workers cannot arm native chat schedules.")
 		}
+		fd, hasFD := kernel.GetFrontDesk(vaultDir)
+		isFD := hasFD && payload.ConversationID != "" && strings.EqualFold(strings.TrimSpace(fd.ConversationID), strings.TrimSpace(payload.ConversationID))
+		if isFD {
+			if reason, blocked := frontDeskScheduleDenial(vaultDir, payload.ToolCall.Args); blocked {
+				return writePreToolDeny(w, reason)
+			}
+		}
 		cronExpr, _ := payload.ToolCall.Args["CronExpression"].(string)
 		prompt, _ := payload.ToolCall.Args["Prompt"].(string)
 		if armedID, _ := kernel.RecordArmedTrigger(vaultDir, payload.ConversationID, cronExpr, prompt); armedID != "" && mutatedConsole != nil {
@@ -849,6 +856,41 @@ func hydrateConsoleSyncContent(vaultDir string, fd kernel.FrontDeskLease, isLive
 		}
 	}
 	return "", ""
+}
+
+func isScheduleBoolArgTrue(raw interface{}) bool {
+	switch v := raw.(type) {
+	case bool:
+		return v
+	case string:
+		return strings.EqualFold(strings.Trim(strings.TrimSpace(v), "\""), "true")
+	}
+	return false
+}
+
+// frontDeskScheduleDenial enforces the non-blocking Front Desk policy for Antigravity's native `schedule` tool:
+//   - When `hq daemon` is active: block ALL native `schedule` calls on Front Desk.
+//   - When `hq daemon` is inactive: allow ONLY `IsDaemon=true` + non-empty `CronExpression` matching an
+//     enabled declared `triggers.yaml` schedule (always blocking `DurationSeconds` timers and ad-hoc crons).
+func frontDeskScheduleDenial(vaultDir string, args map[string]interface{}) (string, bool) {
+	if kernel.IsDaemonActiveFast(vaultDir) {
+		return "Blocked by agy-hq Front Desk non-blocking policy: native `schedule` runs as an in-conversation background task that blocks the [HQ] Front Desk UI while `hq daemon` is active. Use `hq timers set --in=30m --prompt=\"...\"` (agent follow-ups), `hq timers set --kind=schedule --id=<slug> --cron=\"...\" [--session=front-desk] --prompt=\"...\"` (recurring agent watches), `gcalendar` (human reminders), or `hq monitor add` (<=72h URL polling). Never set a timer to wait on subagents or background commands (reactive wakeup is automatic).", true
+	}
+	dur := parseScheduleDurationSeconds(args["DurationSeconds"])
+	cronRaw, _ := args["CronExpression"].(string)
+	cronExpr := strings.Trim(strings.TrimSpace(cronRaw), "\"")
+	promptRaw, _ := args["Prompt"].(string)
+	prompt := strings.Trim(strings.TrimSpace(promptRaw), "\"")
+	if dur > 0 || cronExpr == "" {
+		return "Blocked by agy-hq Front Desk non-blocking policy: one-shot `schedule(DurationSeconds=...)` timers block the [HQ] Front Desk UI. Use `hq timers set --in=30m --prompt=\"...\"` (agent follow-ups), `gcalendar` (human reminders), or rely on automatic reactive wakeup for subagents/background commands.", true
+	}
+	if !isScheduleBoolArgTrue(args["IsDaemon"]) {
+		return "Blocked by agy-hq Front Desk non-blocking policy: non-daemon `schedule` calls block the [HQ] Front Desk UI. Use `hq timers set --kind=schedule --id=<slug> --cron=\"...\" [--session=front-desk] --prompt=\"...\"` (recurring agent watches), `gcalendar` (human reminders), or start `hq daemon` for declared triggers.yaml schedules.", true
+	}
+	if _, matched := kernel.MatchesDeclaredSchedule(vaultDir, cronExpr, prompt); !matched {
+		return "Blocked by agy-hq Front Desk non-blocking policy: ad-hoc native `schedule` crons are blocked on [HQ] Front Desk (only enabled triggers.yaml schedules with `IsDaemon=true` are permitted as an offline fallback when `hq daemon` is stopped). Use `hq timers set --kind=schedule --id=<slug> --cron=\"...\" [--session=front-desk] --prompt=\"...\"` for recurring agent watches, `gcalendar` for human reminders, or `hq monitor add` for <=72h URL polling.", true
+	}
+	return "", false
 }
 
 func enforceFrontDeskGuardrails(w io.Writer, vaultDir string, payload ToolCallPayload, fd kernel.FrontDeskLease, roots hostpaths.Roots, mutatedConsole *bool) error {

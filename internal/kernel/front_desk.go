@@ -459,6 +459,31 @@ func loadAllKnownSchedules(vaultDir string) []ScheduleTrigger {
 	return nil
 }
 
+// MatchesDeclaredSchedule reports whether cronExpr (and optional prompt) matches an enabled
+// schedule declared in effective triggers.yaml (core + packs + extensions.json overrides).
+// cronExpr must be non-empty and match the declared 5-field cron expression so one-shot timers
+// or arbitrary crons cannot match a declared schedule via prompt text alone.
+func MatchesDeclaredSchedule(vaultDir, cronExpr, prompt string) (ScheduleTrigger, bool) {
+	normCron := normalizeFiveFieldCronExpr(cronExpr)
+	if normCron == "" {
+		return ScheduleTrigger{}, false
+	}
+	schedules := loadAllKnownSchedules(vaultDir)
+	var enabled []ScheduleTrigger
+	for _, s := range schedules {
+		if s.IsEnabled() && s.FiveFieldCron() == normCron {
+			enabled = append(enabled, s)
+		}
+	}
+	if len(enabled) == 0 {
+		return ScheduleTrigger{}, false
+	}
+	if matched, ok := matchScheduleTrigger(enabled, cronExpr, prompt); ok {
+		return matched, true
+	}
+	return enabled[0], true
+}
+
 func upsertAdHocCron(list []AdHocCron, item AdHocCron) ([]AdHocCron, bool) {
 	if item.TaskID == "" && item.Cron == "" {
 		return list, false

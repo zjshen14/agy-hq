@@ -66,6 +66,19 @@ type FollowUpRequest struct {
 	CreatedByConvID string
 }
 
+// ScheduleRequest specifies parameters for creating or updating a recurring Schedule timer.
+type ScheduleRequest struct {
+	ID              string
+	CronExpr        string
+	ScopeKey        string
+	SessionID       string
+	Skill           string
+	Model           string
+	Title           string
+	Prompt          string
+	CreatedByConvID string
+}
+
 func timersFilePath(vaultDir string) string {
 	return filepath.Join(vaultDir, "memory", "timers.json")
 }
@@ -210,24 +223,61 @@ func SetFollowUp(vaultDir string, req FollowUpRequest, now time.Time) (Timer, er
 
 // UpsertSchedule creates or updates a recurring Schedule timer backed by a 5-field cron expression.
 func UpsertSchedule(vaultDir, id, cronExpr, scopeKey, skill, model, title, prompt string, now time.Time) (Timer, error) {
+	return SetSchedule(vaultDir, ScheduleRequest{
+		ID:       id,
+		CronExpr: cronExpr,
+		ScopeKey: scopeKey,
+		Skill:    skill,
+		Model:    model,
+		Title:    title,
+		Prompt:   prompt,
+	}, now)
+}
+
+// SetSchedule creates or updates a recurring Schedule timer backed by a 5-field cron expression,
+// optionally targeting an existing conversation SessionID on each firing.
+func SetSchedule(vaultDir string, req ScheduleRequest, now time.Time) (Timer, error) {
 	if now.IsZero() {
 		now = time.Now()
 	}
-	id = strings.TrimSpace(id)
+	id := strings.TrimSpace(req.ID)
 	if id == "" {
 		return Timer{}, fmt.Errorf("schedule id is required")
 	}
+	cronExpr := strings.TrimSpace(req.CronExpr)
 	nextDue, err := NextCronOccurrence(cronExpr, now)
 	if err != nil {
 		return Timer{}, err
 	}
-	if strings.TrimSpace(scopeKey) == "" {
-		if strings.TrimSpace(skill) != "" {
-			scopeKey = "skill:" + strings.TrimSpace(skill)
+	sessionID := strings.TrimSpace(req.SessionID)
+	skill := strings.TrimSpace(req.Skill)
+	scopeKey := strings.TrimSpace(req.ScopeKey)
+	if scopeKey == "" {
+		if sessionID != "" {
+			scopeKey = "session:" + sessionID
+		} else if skill != "" {
+			scopeKey = "skill:" + skill
 		} else {
 			scopeKey = "schedule:" + id
 		}
 	}
+	title := strings.TrimSpace(req.Title)
+	prompt := strings.TrimSpace(req.Prompt)
+	if title == "" {
+		if prompt != "" {
+			title = "[Auto] Watch: " + prompt
+			if r := []rune(title); len(r) > 72 {
+				title = string(r[:69]) + "..."
+			}
+		} else {
+			title = "[Auto] Schedule: " + id
+		}
+	}
+	if prompt == "" {
+		prompt = title
+	}
+	model := strings.TrimSpace(req.Model)
+	createdBy := strings.TrimSpace(req.CreatedByConvID)
 
 	var stored Timer
 	err = withTimersLock(vaultDir, func() error {
@@ -240,13 +290,18 @@ func UpsertSchedule(vaultDir, id, cronExpr, scopeKey, skill, model, title, promp
 		updated := false
 		for i := range list {
 			if list[i].ID == timerID {
-				list[i].CronExpr = strings.TrimSpace(cronExpr)
+				prevCron := list[i].CronExpr
+				list[i].CronExpr = cronExpr
 				list[i].ScopeKey = scopeKey
-				list[i].Skill = strings.TrimSpace(skill)
-				list[i].Model = strings.TrimSpace(model)
-				list[i].Title = strings.TrimSpace(title)
-				list[i].Prompt = strings.TrimSpace(prompt)
-				if list[i].Status != StatusArmed || list[i].DueAt == "" {
+				list[i].SessionID = sessionID
+				list[i].Skill = skill
+				list[i].Model = model
+				list[i].Title = title
+				list[i].Prompt = prompt
+				if createdBy != "" {
+					list[i].CreatedByConvID = createdBy
+				}
+				if list[i].Status != StatusArmed || list[i].DueAt == "" || prevCron != cronExpr {
 					list[i].Status = StatusArmed
 					list[i].DueAt = nextDue.UTC().Format(time.RFC3339)
 				}
@@ -257,17 +312,19 @@ func UpsertSchedule(vaultDir, id, cronExpr, scopeKey, skill, model, title, promp
 		}
 		if !updated {
 			stored = Timer{
-				ID:        timerID,
-				Category:  TimerSchedule,
-				Status:    StatusArmed,
-				DueAt:     nextDue.UTC().Format(time.RFC3339),
-				CronExpr:  strings.TrimSpace(cronExpr),
-				ScopeKey:  scopeKey,
-				Skill:     strings.TrimSpace(skill),
-				Model:     strings.TrimSpace(model),
-				Title:     strings.TrimSpace(title),
-				Prompt:    strings.TrimSpace(prompt),
-				CreatedAt: nowStr,
+				ID:              timerID,
+				Category:        TimerSchedule,
+				Status:          StatusArmed,
+				DueAt:           nextDue.UTC().Format(time.RFC3339),
+				CronExpr:        cronExpr,
+				ScopeKey:        scopeKey,
+				SessionID:       sessionID,
+				Skill:           skill,
+				Model:           model,
+				Title:           title,
+				Prompt:          prompt,
+				CreatedByConvID: createdBy,
+				CreatedAt:       nowStr,
 			}
 			list = append(list, stored)
 		}
@@ -368,7 +425,11 @@ func EvaluateDue(vaultDir string, now time.Time) ([]events.Event, error) {
 			dedupKey := fmt.Sprintf("timer:%s:%s", t.ID, t.DueAt)
 			evPrompt := t.Prompt
 			if t.SessionID != "" {
-				evPrompt = fmt.Sprintf("[Scheduled Follow-Up Timer Fired (%s · due %s)]\n\n%s", t.ID, t.DueAt, t.Prompt)
+				if t.Category == TimerSchedule {
+					evPrompt = fmt.Sprintf("[Scheduled Watch Timer Fired (%s · %s · due %s)]\n\n%s", t.ID, t.CronExpr, t.DueAt, t.Prompt)
+				} else {
+					evPrompt = fmt.Sprintf("[Scheduled Follow-Up Timer Fired (%s · due %s)]\n\n%s", t.ID, t.DueAt, t.Prompt)
+				}
 			}
 			ev, deduped, enqErr := events.Enqueue(vaultDir, events.Event{
 				Source:       "timer",

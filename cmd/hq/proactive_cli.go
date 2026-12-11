@@ -1045,6 +1045,32 @@ func runEventsCLI(vaultDir string, args []string) {
 	}
 }
 
+func resolveTimerSessionArg(vaultDir, rawSession string, defaultToEnv bool) (string, error) {
+	s := strings.TrimSpace(rawSession)
+	if s == "" {
+		if defaultToEnv {
+			return strings.TrimSpace(os.Getenv("ANTIGRAVITY_CONVERSATION_ID")), nil
+		}
+		return "", nil
+	}
+	switch strings.ToLower(s) {
+	case "self", "current":
+		envID := strings.TrimSpace(os.Getenv("ANTIGRAVITY_CONVERSATION_ID"))
+		if envID == "" {
+			return "", fmt.Errorf("ANTIGRAVITY_CONVERSATION_ID is not set in environment")
+		}
+		return envID, nil
+	case "front-desk", "front_desk", "frontdesk":
+		fd, ok := kernel.GetFrontDesk(vaultDir)
+		if !ok || strings.TrimSpace(fd.ConversationID) == "" {
+			return "", fmt.Errorf("no active Front Desk lease found")
+		}
+		return strings.TrimSpace(fd.ConversationID), nil
+	default:
+		return s, nil
+	}
+}
+
 func runTimersCLI(vaultDir string, args []string) {
 	sub, rest := splitSubcommand(args, "list")
 
@@ -1057,8 +1083,8 @@ func runTimersCLI(vaultDir string, args []string) {
 		id := fs.String("id", "", "Schedule ID when --kind=schedule")
 		cronExpr := fs.String("cron", "", "5-field cron expression (with optional CRON_TZ=) when --kind=schedule")
 		scope := fs.String("scope", "", "Optional serialization scope key")
-		session := fs.String("session", "", "Target conversation ID for follow_up (defaults to ANTIGRAVITY_CONVERSATION_ID when set)")
-		noSession := fs.Bool("no-session", false, "Do not bind follow_up to ANTIGRAVITY_CONVERSATION_ID")
+		session := fs.String("session", "", "Target conversation ID (or 'self' / 'front-desk'; follow_up defaults to ANTIGRAVITY_CONVERSATION_ID unless --no-session, schedule defaults to isolated [Auto] unless set)")
+		noSession := fs.Bool("no-session", false, "Do not bind timer to a conversation session")
 		skill := fs.String("skill", "", "Optional skill to invoke")
 		model := fs.String("model", "", "Optional model override")
 		title := fs.String("title", "", "Optional timer title")
@@ -1125,7 +1151,25 @@ func runTimersCLI(vaultDir string, args []string) {
 				fmt.Fprintf(os.Stderr, "hq timers set denied: [Auto] worker %s cannot upsert cron schedules\n", callerConv)
 				os.Exit(1)
 			}
-			tm, err = timers.UpsertSchedule(vaultDir, *id, *cronExpr, *scope, *skill, *model, *title, *prompt, now)
+			sessID := ""
+			if !*noSession {
+				sessID, err = resolveTimerSessionArg(vaultDir, *session, false)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "hq timers set invalid --session %q: %v\n", *session, err)
+					os.Exit(1)
+				}
+			}
+			tm, err = timers.SetSchedule(vaultDir, timers.ScheduleRequest{
+				ID:              *id,
+				CronExpr:        *cronExpr,
+				ScopeKey:        *scope,
+				SessionID:       sessID,
+				Skill:           *skill,
+				Model:           *model,
+				Title:           *title,
+				Prompt:          *prompt,
+				CreatedByConvID: strings.TrimSpace(os.Getenv("ANTIGRAVITY_CONVERSATION_ID")),
+			}, now)
 		} else {
 			if callerConv := strings.TrimSpace(os.Getenv("ANTIGRAVITY_CONVERSATION_ID")); callerConv != "" && kernel.IsAutoAttempt(vaultDir, callerConv) {
 				if _, isSilent := kernel.HasSilentDeliveryAutoAttempt(vaultDir, callerConv); isSilent {
@@ -1153,9 +1197,13 @@ func runTimersCLI(vaultDir string, args []string) {
 					os.Exit(1)
 				}
 			}
-			sessID := strings.TrimSpace(*session)
-			if sessID == "" && !*noSession {
-				sessID = strings.TrimSpace(os.Getenv("ANTIGRAVITY_CONVERSATION_ID"))
+			sessID := ""
+			if !*noSession {
+				sessID, err = resolveTimerSessionArg(vaultDir, *session, true)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "hq timers set invalid --session %q: %v\n", *session, err)
+					os.Exit(1)
+				}
 			}
 			effPrompt := *prompt
 			if strings.TrimSpace(effPrompt) == "" && strings.TrimSpace(*reasonFlag) != "" {
@@ -1207,8 +1255,13 @@ func runTimersCLI(vaultDir string, args []string) {
 			return
 		}
 		for _, t := range list {
-			fmt.Printf("- [%s] (%s/%s · due=%s · session=%s) %s\n",
-				t.ID, t.Category, t.Status, t.DueAt, t.SessionID, t.Title)
+			if strings.TrimSpace(t.CronExpr) != "" {
+				fmt.Printf("- [%s] (%s/%s · cron=%q · due=%s · session=%s) %s\n",
+					t.ID, t.Category, t.Status, t.CronExpr, t.DueAt, t.SessionID, t.Title)
+			} else {
+				fmt.Printf("- [%s] (%s/%s · due=%s · session=%s) %s\n",
+					t.ID, t.Category, t.Status, t.DueAt, t.SessionID, t.Title)
+			}
 		}
 
 	case "cancel", "rm", "remove":

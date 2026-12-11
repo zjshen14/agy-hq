@@ -454,6 +454,42 @@ func syncMarkdownConsoleWithTrigger(vaultDir string, obsCacheMaxAge time.Duratio
 		b.WriteString("\n---\n\n")
 	}
 
+	if len(armedTimers) > 0 {
+		fmt.Fprintf(&b, "## ⏱️ Armed Durable Timers (`%d` Active — `hq timers cancel <id>`)\n", len(armedTimers))
+		b.WriteString("| Timer ID | Kind | Next Due / Cron | Target | Prompt / Title |\n| :--- | :--- | :--- | :--- | :--- |\n")
+		fdConvID := strings.TrimSpace(state.frontDesk.ConversationID)
+		for _, tm := range armedTimers {
+			dueCell := "`" + mdCell(tm.DueAt, 0) + "`"
+			if strings.TrimSpace(tm.CronExpr) != "" {
+				dueCell = "`" + mdCell(tm.DueAt, 0) + "` · `" + mdCell(tm.CronExpr, 0) + "`"
+			}
+			targetCell := "`[Auto]`"
+			if sess := strings.TrimSpace(tm.SessionID); sess != "" {
+				if fdConvID != "" && strings.EqualFold(sess, fdConvID) {
+					targetCell = fmt.Sprintf("[🎯 Front Desk](conversation://%s)", sess)
+				} else {
+					shortSess := sess
+					if len(shortSess) > 8 {
+						shortSess = shortSess[:8]
+					}
+					targetCell = fmt.Sprintf("[`%s`](conversation://%s)", shortSess, sess)
+				}
+			}
+			label := strings.TrimSpace(tm.Title)
+			if label == "" {
+				label = strings.TrimSpace(tm.Prompt)
+			}
+			fmt.Fprintf(&b, "| `%s` | `%s` | %s | %s | %s |\n",
+				mdCell(tm.ID, 0),
+				mdCell(string(tm.Category), 0),
+				dueCell,
+				targetCell,
+				mdCell(label, 70),
+			)
+		}
+		b.WriteString("\n---\n\n")
+	}
+
 	b.WriteString("## 🕒 4. Recent Turn Activity (Today's Journal)\n")
 	if len(state.TodayTurns) == 0 {
 		b.WriteString("- No turns logged yet today.\n\n---\n\n")
