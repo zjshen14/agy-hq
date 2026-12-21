@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,6 +25,10 @@ type EvalSplitMetrics struct {
 	DenialRatePer100Turns float64 `json:"denialRatePer100Turns"`
 	MeanTokensPerTurn     float64 `json:"meanTokensPerTurn"`
 	MedianUncachedTokens  float64 `json:"medianUncachedTokens,omitempty"`
+	MaxTokensPerSession   int64   `json:"maxTokensPerSession"`
+	P95TokensPerSession   int64   `json:"p95TokensPerSession"`
+	P99TokensPerSession   int64   `json:"p99TokensPerSession"`
+	MaxTokensSessionID    string  `json:"maxTokensSessionId,omitempty"`
 }
 
 // MutationEvalDelta compares pre- vs. post-apply held-out telemetry for an applied RSI rule.
@@ -99,8 +104,8 @@ func Evaluate(vaultDir string, since time.Duration) (*EvalReport, error) {
 		tokens  int64
 	}
 	var samples []turnSample
-	selConvs := make(map[string]bool)
-	heldConvs := make(map[string]bool)
+	selConvs := make(map[string]int64)
+	heldConvs := make(map[string]int64)
 
 	var sel, held EvalSplitMetrics
 	var selTokSum, heldTokSum int64
@@ -136,7 +141,9 @@ func Evaluate(vaultDir string, since time.Duration) (*EvalReport, error) {
 			tokens:  toks,
 		})
 		if isHeld {
-			heldConvs[cid] = true
+			if _, seen := heldConvs[cid]; !seen {
+				heldConvs[cid] = conversationGrossTokens(obsIdx, cid)
+			}
 			held.Turns++
 			held.TotalErrors += errs
 			if errs > 0 {
@@ -151,7 +158,9 @@ func Evaluate(vaultDir string, since time.Duration) (*EvalReport, error) {
 				heldUncached = append(heldUncached, rec.TurnUncachedTokens)
 			}
 		} else {
-			selConvs[cid] = true
+			if _, seen := selConvs[cid]; !seen {
+				selConvs[cid] = conversationGrossTokens(obsIdx, cid)
+			}
 			sel.Turns++
 			sel.TotalErrors += errs
 			if errs > 0 {
@@ -193,6 +202,8 @@ func Evaluate(vaultDir string, since time.Duration) (*EvalReport, error) {
 	if len(heldUncached) > 0 {
 		held.MedianUncachedTokens = roundEval2(medianInt64(heldUncached))
 	}
+	populateSessionTokenTail(&sel, selConvs)
+	populateSessionTokenTail(&held, heldConvs)
 
 	// Funnel metrics
 	obsList, _ := LoadObservations(vaultDir)
@@ -319,4 +330,42 @@ func targetSkillFromFiles(targetFiles []string) string {
 
 func roundEval2(v float64) float64 {
 	return math.Round(v*100) / 100
+}
+
+func populateSessionTokenTail(m *EvalSplitMetrics, convTokens map[string]int64) {
+	totals := make([]int64, 0, len(convTokens))
+	var maxTok int64
+	var maxCID string
+	for cid, toks := range convTokens {
+		if toks <= 0 {
+			continue
+		}
+		totals = append(totals, toks)
+		if toks > maxTok || (toks == maxTok && (maxCID == "" || cid < maxCID)) {
+			maxTok = toks
+			maxCID = cid
+		}
+	}
+	if len(totals) == 0 {
+		return
+	}
+	slices.Sort(totals)
+	m.MaxTokensPerSession = maxTok
+	m.MaxTokensSessionID = maxCID
+	m.P95TokensPerSession = nearestRankPercentile(totals, 95)
+	m.P99TokensPerSession = nearestRankPercentile(totals, 99)
+}
+
+func nearestRankPercentile(sorted []int64, p int) int64 {
+	if len(sorted) == 0 {
+		return 0
+	}
+	idx := (p*len(sorted)+99)/100 - 1
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(sorted) {
+		idx = len(sorted) - 1
+	}
+	return sorted[idx]
 }
