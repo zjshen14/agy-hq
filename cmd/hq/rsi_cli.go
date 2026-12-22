@@ -773,13 +773,22 @@ func parseRSIIDAndJSONFlag(name, usage string, args []string, extra func(*flag.F
 	return id, fs, asJSON
 }
 
+func stripASCIIControl(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 func formatEvalSplitLine(label string, s rsi.EvalSplitMetrics) string {
 	tail := fmt.Sprintf("p95=%s · p99=%s · max=%s/sess",
 		obs.FormatTokensCompact(s.P95TokensPerSession),
 		obs.FormatTokensCompact(s.P99TokensPerSession),
 		obs.FormatTokensCompact(s.MaxTokensPerSession))
-	if s.MaxTokensSessionID != "" {
-		tail += fmt.Sprintf(" (%s)", shortPrefix(s.MaxTokensSessionID, 8))
+	if safeID := shortPrefix(stripASCIIControl(s.MaxTokensSessionID), 8); safeID != "" {
+		tail += fmt.Sprintf(" (%s)", safeID)
 	}
 	return fmt.Sprintf("  %-16s %d convs · %d turns · %.1f err/100t · %.0f tok/turn · %s",
 		label, s.Conversations, s.Turns, s.ErrorRatePer100Turns, s.MeanTokensPerTurn, tail)
