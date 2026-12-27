@@ -239,11 +239,13 @@ func sensitiveMaskDirs(vaultDir string) []string {
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		for _, rel := range []string{
+			".xurl",
 			".ssh",
 			".gnupg",
 			".aws",
 			filepath.Join(".config", "gcloud"),
 			filepath.Join(".config", "gh"),
+			filepath.Join(".gemini", "config", "plugins"),
 		} {
 			dirs = appendUniquePathWithCanonical(dirs, seen, filepath.Join(home, rel))
 		}
@@ -251,7 +253,7 @@ func sensitiveMaskDirs(vaultDir string) []string {
 	return dirs
 }
 
-// BuildBwrapArgs constructs deterministic Bubblewrap arguments masking local/private/ and host credential directories.
+// BuildBwrapArgs constructs deterministic Bubblewrap arguments masking Vault and host credential paths.
 func BuildBwrapArgs(vaultDir, workDir string, networkIsolated bool, argv []string) []string {
 	args := []string{
 		"--die-with-parent",
@@ -272,21 +274,28 @@ func BuildBwrapArgs(vaultDir, workDir string, networkIsolated bool, argv []strin
 	}
 	if strings.TrimSpace(vaultDir) != "" {
 		if absV, err := filepath.Abs(vaultDir); err == nil {
-			for _, writableSub := range []string{"notes", "memory", "inbox"} {
-				p := filepath.Join(absV, writableSub)
+			for _, sub := range []string{"notes", "memory", "inbox"} {
+				p := filepath.Join(absV, sub)
 				if st, sErr := os.Stat(p); sErr == nil && st.IsDir() {
-					args = append(args, "--bind", p, p)
+					bind := "--bind"
+					if sub == "memory" {
+						bind = "--ro-bind"
+					}
+					args = append(args, bind, p, p)
 				}
 			}
 		}
 	}
 	// Mount empty tmpfs over sensitive directories AFTER any broader binds so credentials are invisible.
-	for _, maskDir := range sensitiveMaskDirs(vaultDir) {
-		if lstat, lErr := os.Lstat(maskDir); lErr == nil && lstat.Mode()&os.ModeSymlink != 0 {
+	for _, maskPath := range sensitiveMaskDirs(vaultDir) {
+		lstat, lErr := os.Lstat(maskPath)
+		if lErr != nil || lstat.Mode()&os.ModeSymlink != 0 {
 			continue
 		}
-		if st, err := os.Stat(maskDir); err == nil && st.IsDir() {
-			args = append(args, "--tmpfs", maskDir)
+		if lstat.IsDir() {
+			args = append(args, "--tmpfs", maskPath)
+		} else if lstat.Mode().IsRegular() {
+			args = append(args, "--ro-bind", "/dev/null", maskPath)
 		}
 	}
 	if strings.TrimSpace(workDir) != "" {
@@ -306,10 +315,21 @@ func BuildSeatbeltProfile(vaultDir string, networkIsolated bool) string {
 	if networkIsolated {
 		sb.WriteString("(deny network*)\n")
 	}
-	for _, maskDir := range sensitiveMaskDirs(vaultDir) {
-		escaped := strings.ReplaceAll(maskDir, `\`, `\\`)
+	for _, maskPath := range sensitiveMaskDirs(vaultDir) {
+		filter := "subpath"
+		if st, err := os.Stat(maskPath); err == nil && !st.IsDir() {
+			filter = "literal"
+		}
+		escaped := strings.ReplaceAll(maskPath, `\`, `\\`)
 		escaped = strings.ReplaceAll(escaped, `"`, `\"`)
-		sb.WriteString(fmt.Sprintf("(deny file-read* file-write* (subpath %q))\n", escaped))
+		sb.WriteString(fmt.Sprintf("(deny file-read* file-write* (%s %q))\n", filter, escaped))
+	}
+	if strings.TrimSpace(vaultDir) != "" {
+		if absV, err := filepath.Abs(vaultDir); err == nil {
+			for _, memoryDir := range appendUniquePathWithCanonical(nil, map[string]bool{}, filepath.Join(absV, "memory")) {
+				sb.WriteString(fmt.Sprintf("(deny file-write* (subpath %q))\n", memoryDir))
+			}
+		}
 	}
 	return sb.String()
 }
