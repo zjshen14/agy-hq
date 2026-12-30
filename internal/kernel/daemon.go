@@ -1127,7 +1127,7 @@ Restart=on-failure
 RestartSec=5
 MemoryHigh=2G
 MemoryMax=4G
-Environment=GOMEMLIMIT=512MiB
+Environment=GOMEMLIMIT=1024MiB
 Environment=HQ_MANAGED_DAEMON=1
 Environment=HQ_ROOT_DIR=%s
 Environment=HQ_VAULT_DIR=%s
@@ -1164,7 +1164,7 @@ func GenerateLaunchdPlist(binPath, rootDir, vaultDir string) string {
     <key>EnvironmentVariables</key>
     <dict>
         <key>GOMEMLIMIT</key>
-        <string>512MiB</string>
+        <string>1024MiB</string>
         <key>HQ_MANAGED_DAEMON</key>
         <string>1</string>
         <key>PATH</key>

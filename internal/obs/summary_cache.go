@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zjshen14/agy-hq/internal/kernel"
@@ -264,6 +265,90 @@ func loadSummaryCacheCore(vaultDir, brainDir string, now time.Time, maxAge time.
 
 func loadSummaryCache(vaultDir, brainDir string, now time.Time, maxAge time.Duration) (DashboardSummary, bool) {
 	return loadSummaryCacheCore(vaultDir, brainDir, now, maxAge, true)
+}
+
+var (
+	summarySWRMu       sync.Mutex
+	summarySWRInFlight = make(map[string]bool)
+)
+
+func loadSummaryCacheStale(vaultDir, brainDir string, now time.Time) (DashboardSummary, bool) {
+	if vaultDir == "" {
+		return DashboardSummary{}, false
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	loc, tzName, _ := ActiveLocation(vaultDir, now)
+	activeNow := now.In(loc)
+	data, err := os.ReadFile(obsSummaryCacheFilePath(vaultDir))
+	if err != nil {
+		return DashboardSummary{}, false
+	}
+	var rec summaryCacheRecord
+	if json.Unmarshal(data, &rec) != nil {
+		return DashboardSummary{}, false
+	}
+	if rec.Version != currentObsIndexVersion || rec.BrainDir != brainDir || rec.ActiveTimezone != tzName || rec.Date != activeNow.Format("2006-01-02") {
+		return DashboardSummary{}, false
+	}
+	sum := rec.Summary
+	if sum.TaskBadges == nil {
+		sum.TaskBadges = make(map[string]TaskTokenBadge)
+	}
+	applyBudgetPcts(&sum, LoadBudgetConfig(vaultDir))
+	return sum, true
+}
+
+func triggerSummaryRefreshAsync(vaultDir string, now time.Time) {
+	cleanV := filepath.Clean(strings.TrimSpace(vaultDir))
+	if cleanV == "" || cleanV == "." {
+		return
+	}
+	summarySWRMu.Lock()
+	if summarySWRInFlight[cleanV] {
+		summarySWRMu.Unlock()
+		return
+	}
+	summarySWRInFlight[cleanV] = true
+	summarySWRMu.Unlock()
+	go func() {
+		defer func() {
+			summarySWRMu.Lock()
+			delete(summarySWRInFlight, cleanV)
+			summarySWRMu.Unlock()
+		}()
+		_ = BuildDashboardSummary(cleanV, now)
+	}()
+}
+
+// BuildDashboardSummarySWR returns a fresh cached summary when available, or immediately serves
+// the last same-day/same-TZ persisted summary while refreshing in a singleflight background
+// goroutine so HTTP console requests never block on cold obs.index_load scans.
+func BuildDashboardSummarySWR(vaultDir string, now time.Time, maxAge time.Duration, recordCacheMetric bool) DashboardSummary {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if maxAge > 0 && diskCachesEnabled() {
+		brainDir := resolveBrainDir(vaultDir)
+		if sum, ok := loadSummaryCache(vaultDir, brainDir, now, maxAge); ok {
+			if recordCacheMetric {
+				metrics.Count(vaultDir, "obs.summary_cache", 1, metrics.Attr("result", "hit"))
+			}
+			return sum
+		}
+		if sum, ok := loadSummaryCacheStale(vaultDir, brainDir, now); ok {
+			if recordCacheMetric {
+				metrics.Count(vaultDir, "obs.summary_cache", 1, metrics.Attr("result", "stale_hit"))
+			}
+			triggerSummaryRefreshAsync(vaultDir, now)
+			return sum
+		}
+		if recordCacheMetric {
+			metrics.Count(vaultDir, "obs.summary_cache", 1, metrics.Attr("result", "miss"))
+		}
+	}
+	return BuildDashboardSummary(vaultDir, now)
 }
 
 // BuildDashboardSummaryCached returns a recently persisted DashboardSummary from

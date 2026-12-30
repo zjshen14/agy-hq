@@ -236,7 +236,7 @@ func runDaemonCLI(rootDir, vaultDir, cmdName string, args []string) {
 		os.Exit(1)
 	}
 	if strings.TrimSpace(os.Getenv("GOMEMLIMIT")) == "" {
-		debug.SetMemoryLimit(512 << 20)
+		debug.SetMemoryLimit(1024 << 20)
 	}
 
 	consoleSock := ""

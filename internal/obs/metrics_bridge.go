@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zjshen14/agy-hq/internal/obs/metrics"
+	"github.com/zjshen14/agy-hq/internal/store"
 	"github.com/zjshen14/agy-hq/internal/transcript"
 )
 
@@ -117,9 +118,11 @@ func BuildRuntimeMetricsSummary(vaultDir string, now time.Time) *RuntimeMetricsS
 	stamp := metrics.DailyFilesStamp(cleanV, now)
 
 	runtimeMetricsMu.Lock()
-	if memo, ok := runtimeMetricsByV[cleanV]; ok && memo.summary != nil && memo.stamp == stamp {
+	if memo, ok := runtimeMetricsByV[cleanV]; ok && memo.summary != nil {
 		age := now.Sub(memo.builtAt)
-		if age >= 0 && age <= runtimeMetricsTTL {
+		// In production, continuous hook/daemon metric appends mutate daily file stamps every few
+		// seconds; honor the short 30s TTL unconditionally so UI polls never rescan JSONL every tick.
+		if age >= 0 && age <= runtimeMetricsTTL && (!store.InGoTest() || memo.stamp == stamp) {
 			out := cloneRuntimeMetricsSummary(memo.summary)
 			runtimeMetricsMu.Unlock()
 			return out

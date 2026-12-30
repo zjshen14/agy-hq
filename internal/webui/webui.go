@@ -375,7 +375,7 @@ func newConsoleMux(vaultDir, csrfToken string, opts HandlerOptions) http.Handler
 			writeForbidden(w, r, "cross_origin", "forbidden cross-origin request")
 			return
 		}
-		writeJSON(w, http.StatusOK, obs.BuildDashboardSummaryCachedWithMetrics(vaultDir, time.Now(), 15*time.Second, false))
+		writeJSON(w, http.StatusOK, obs.BuildDashboardSummarySWR(vaultDir, time.Now(), 15*time.Second, false))
 	})
 	registerConsoleSyncRoute(mux, vaultDir, csrfToken, opts.ReadOnly)
 
@@ -619,6 +619,7 @@ func newConsoleMux(vaultDir, csrfToken string, opts HandlerOptions) http.Handler
 		w.Header().Set("Content-Type", "image/svg+xml")
 		_, _ = w.Write([]byte(faviconSVG))
 	})
+	registerPWAAssetRoutes(mux)
 	registerProactiveV3Routes(mux, vaultDir, csrfToken)
 	registerMemoryRoutes(mux, vaultDir, csrfToken)
 	registerVoiceCallRoutes(mux, vaultDir, csrfToken)
@@ -804,7 +805,7 @@ func loadStateWithObsMaxAgeTimed(vaultDir, flashMsg string, obsCacheMaxAge time.
 	tObs := time.Now()
 	var obsSum obs.DashboardSummary
 	if obsCacheMaxAge > 0 {
-		obsSum = obs.BuildDashboardSummaryCached(vaultDir, now, obsCacheMaxAge)
+		obsSum = obs.BuildDashboardSummarySWR(vaultDir, now, obsCacheMaxAge, true)
 	} else {
 		obsSum = obs.BuildDashboardSummary(vaultDir, now)
 	}
@@ -1039,6 +1040,7 @@ func loadTodayJournals(vaultDir string) []hooks.JournalEntry {
 			j.ResponseSummary = store.TruncateRunes(strings.Join(strings.Fields(j.ResponseSummary), " "), 240)
 			j.TranscriptPath = ""
 			j.ToolsUsed = nil
+			j.FilesModified = nil
 			out = append(out, j)
 		}
 	}

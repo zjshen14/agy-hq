@@ -166,6 +166,47 @@ func setMobileSessionCookie(w http.ResponseWriter, rawCookie string, maxAge int)
 
 const mobileAuthPageCSP = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
 
+func writeWebAppManifest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"name":             "agy-hq Console",
+		"short_name":       "HQ Console",
+		"start_url":        "/",
+		"scope":            "/",
+		"display":          "standalone",
+		"background_color": "#0b0f19",
+		"theme_color":      "#0b0f19",
+		"icons": []map[string]string{
+			{"src": "/icon-256.png", "sizes": "256x256", "type": "image/png"},
+			{"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+		},
+	})
+}
+
+func registerPWAAssetRoutes(mux *http.ServeMux) {
+	servePNG := func(data []byte) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			w.Header().Set("Content-Type", "image/png")
+			w.Header().Set("Cache-Control", "public, max-age=3600")
+			_, _ = w.Write(data)
+		}
+	}
+	mux.HandleFunc("/apple-touch-icon.png", servePNG(mobileIcon256PNG))
+	mux.HandleFunc("/icon-256.png", servePNG(mobileIcon256PNG))
+	mux.HandleFunc("/icon-512.png", servePNG(mobileIcon512PNG))
+	mux.HandleFunc("/manifest.webmanifest", writeWebAppManifest)
+}
+
 // NewMobileGatewayHandler builds the zero-trust HTTP handler for the isolated Mobile Live Console Gateway (RFC-0043).
 func NewMobileGatewayHandler(vaultDir string, opts MobileGatewayOptions) (http.Handler, error) {
 	cfg := mobile.LoadConfig(vaultDir)
@@ -300,24 +341,7 @@ func NewMobileGatewayHandler(vaultDir string, opts MobileGatewayOptions) (http.H
 			_, _ = w.Write(mobileIcon512PNG)
 			return
 		case "/manifest.webmanifest":
-			if r.Method != http.MethodGet && r.Method != http.MethodHead {
-				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-				return
-			}
-			w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
-			writeJSON(w, http.StatusOK, map[string]interface{}{
-				"name":             "agy-hq Console",
-				"short_name":       "HQ Console",
-				"start_url":        "/",
-				"scope":            "/",
-				"display":          "standalone",
-				"background_color": "#0b0f19",
-				"theme_color":      "#0b0f19",
-				"icons": []map[string]string{
-					{"src": "/icon-256.png", "sizes": "256x256", "type": "image/png"},
-					{"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
-				},
-			})
+			writeWebAppManifest(w, r)
 			return
 		case "/mobile/pair":
 			if r.Method != http.MethodGet {
