@@ -253,6 +253,21 @@ func sensitiveMaskDirs(vaultDir string) []string {
 	return dirs
 }
 
+// vaultWorktree returns workDir if it is a directory below <vault>/worktrees, where tasks edit code, and "" otherwise.
+func vaultWorktree(absVault, workDir string) string {
+	if strings.TrimSpace(workDir) == "" {
+		return ""
+	}
+	absW, err := filepath.Abs(workDir)
+	if err != nil || !strings.HasPrefix(absW, filepath.Join(absVault, "worktrees")+string(filepath.Separator)) {
+		return ""
+	}
+	if st, err := os.Stat(absW); err != nil || !st.IsDir() {
+		return ""
+	}
+	return absW
+}
+
 // BuildBwrapArgs constructs deterministic Bubblewrap arguments masking Vault and host credential paths.
 func BuildBwrapArgs(vaultDir, workDir string, networkIsolated bool, argv []string) []string {
 	args := []string{
@@ -274,14 +289,16 @@ func BuildBwrapArgs(vaultDir, workDir string, networkIsolated bool, argv []strin
 	}
 	if strings.TrimSpace(vaultDir) != "" {
 		if absV, err := filepath.Abs(vaultDir); err == nil {
-			for _, sub := range []string{"notes", "memory", "inbox"} {
-				p := filepath.Join(absV, sub)
-				if st, sErr := os.Stat(p); sErr == nil && st.IsDir() {
-					bind := "--bind"
-					if sub == "memory" {
-						bind = "--ro-bind"
+			if st, sErr := os.Stat(absV); sErr == nil && st.IsDir() {
+				args = append(args, "--ro-bind", absV, absV)
+				for _, sub := range []string{"notes", "inbox"} {
+					p := filepath.Join(absV, sub)
+					if subSt, subErr := os.Stat(p); subErr == nil && subSt.IsDir() {
+						args = append(args, "--bind", p, p)
 					}
-					args = append(args, bind, p, p)
+				}
+				if wt := vaultWorktree(absV, workDir); wt != "" {
+					args = append(args, "--bind", wt, wt)
 				}
 			}
 		}
@@ -309,27 +326,35 @@ func BuildBwrapArgs(vaultDir, workDir string, networkIsolated bool, argv []strin
 }
 
 // BuildSeatbeltProfile generates an inline macOS sandbox-exec SBPL profile denying reads/writes to credential paths.
-func BuildSeatbeltProfile(vaultDir string, networkIsolated bool) string {
+func BuildSeatbeltProfile(vaultDir, workDir string, networkIsolated bool) string {
 	var sb strings.Builder
 	sb.WriteString("(version 1)\n(allow default)\n")
 	if networkIsolated {
 		sb.WriteString("(deny network*)\n")
+	}
+	if strings.TrimSpace(vaultDir) != "" {
+		if absV, err := filepath.Abs(vaultDir); err == nil {
+			vaultPaths := appendUniquePathWithCanonical(nil, map[string]bool{}, absV)
+			for _, vaultPath := range vaultPaths {
+				sb.WriteString(fmt.Sprintf("(deny file-write* (subpath %q))\n", vaultPath))
+			}
+			writable := []string{filepath.Join(absV, "notes"), filepath.Join(absV, "inbox")}
+			if wt := vaultWorktree(absV, workDir); wt != "" {
+				writable = append(writable, wt)
+			}
+			for _, dir := range writable {
+				for _, writablePath := range appendUniquePathWithCanonical(nil, map[string]bool{}, dir) {
+					sb.WriteString(fmt.Sprintf("(allow file-write* (subpath %q))\n", writablePath))
+				}
+			}
+		}
 	}
 	for _, maskPath := range sensitiveMaskDirs(vaultDir) {
 		filter := "subpath"
 		if st, err := os.Stat(maskPath); err == nil && !st.IsDir() {
 			filter = "literal"
 		}
-		escaped := strings.ReplaceAll(maskPath, `\`, `\\`)
-		escaped = strings.ReplaceAll(escaped, `"`, `\"`)
-		sb.WriteString(fmt.Sprintf("(deny file-read* file-write* (%s %q))\n", filter, escaped))
-	}
-	if strings.TrimSpace(vaultDir) != "" {
-		if absV, err := filepath.Abs(vaultDir); err == nil {
-			for _, memoryDir := range appendUniquePathWithCanonical(nil, map[string]bool{}, filepath.Join(absV, "memory")) {
-				sb.WriteString(fmt.Sprintf("(deny file-write* (subpath %q))\n", memoryDir))
-			}
-		}
+		sb.WriteString(fmt.Sprintf("(deny file-read* file-write* (%s %q))\n", filter, maskPath))
 	}
 	return sb.String()
 }
@@ -378,7 +403,7 @@ func BuildCommand(ctx context.Context, vaultDir, workDir string, networkIsolated
 		cmd.Env = cleanEnv
 		return cmd, true, nil
 	case "sandbox-exec":
-		profile := BuildSeatbeltProfile(vaultDir, networkIsolated)
+		profile := BuildSeatbeltProfile(vaultDir, workDir, networkIsolated)
 		sbArgs := append([]string{"-p", profile}, argv...)
 		cmd := exec.CommandContext(ctx, cap.Binary, sbArgs...)
 		if workDir != "" {

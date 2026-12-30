@@ -198,7 +198,7 @@ agy-hq/                                # LAYER 1: Open-Source Agent OS (Tracked 
 | | `./bin/hq reject <id> [--reason="..."] [--dismiss] [--tombstone]` | Reject (or quietly dismiss / record RSI tombstone for) a pending outbound proposal |
 | | `./bin/hq approvals <list\|expired\|restage\|dismiss>` | Inspect pending/expired approvals, restage timed-out cards, or bulk-dismiss |
 | | `./bin/hq cancel <id-or-scope> [--reason="..."]` | Cancel pending outbound proposals or background runs |
-| | `./bin/hq exec-sandboxed [--workdir=...] [--net-isolated] -- <cmd>` | Run subprocess with Vault memory read-only and host credentials masked |
+| | `./bin/hq exec-sandboxed [--workdir=...] [--net-isolated] -- <cmd>` | Run subprocess with the Vault read-only (except `notes/`, `inbox/` and the task worktree in `--workdir`) and host credentials masked |
 | **Proactive Engine, Goals & Spaces** | `./bin/hq outbox <add\|list\|act\|resolve\|dismiss\|snooze\|reopen\|sweep\|eval>` | Route background insights, query `Needs Me` (`--needs-me`), resolve/snooze/sweep items, and eval SNR |
 | | `./bin/hq pulse <precheck\|status\|mutes>` | Run or inspect 0-token proactive look-ahead checks and deterministic mutes (`RFC-0027`, `RFC-0039`) |
 | | `./bin/hq radar <status\|refresh\|sync-calendar\|presence>` | Inspect or refresh intraday top-of-mind radar and calendar presence cache (`RFC-0038`) |
