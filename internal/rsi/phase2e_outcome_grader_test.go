@@ -37,7 +37,7 @@ func appendInterventionLine(t *testing.T, vaultDir string, rec approvals.Interve
 
 func TestPhase2EOutcomeGraderArtifactsAndLearnedRules(t *testing.T) {
 	vaultDir := t.TempDir()
-	now := time.Date(2026, 12, 17, 18, 0, 0, 0, time.UTC)
+	now := time.Now().UTC()
 
 	// 0 ungraded closed briefs -> skipped with 0 LLM calls.
 	gateCalls := 0

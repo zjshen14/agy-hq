@@ -571,15 +571,24 @@ esac`
 		if err := os.WriteFile(filepath.Join(env.vaultDir, "triggers.yaml"), origTriggers, 0o600); err != nil {
 			t.Fatalf("restore triggers.yaml: %v", err)
 		}
+		// Use a weekday midday timestamp in active polling hours (07-20 America/Los_Angeles)
+		// so STALE evaluates deterministically regardless of when the test suite runs.
+		laLoc, _ := time.LoadLocation("America/Los_Angeles")
+		laNow := now.In(laLoc)
+		staleNow := time.Date(laNow.Year(), laNow.Month(), laNow.Day(), 12, 0, 0, 0, laLoc)
+		for staleNow.Weekday() == time.Saturday || staleNow.Weekday() == time.Sunday {
+			staleNow = staleNow.AddDate(0, 0, -1)
+		}
+		staleNow = staleNow.UTC()
 		saveWatcherStateForE2E(t, env.vaultDir, watcher.State{
 			Accounts: map[string]watcher.AccountWatchState{
 				"cuj64mail:work": {
 					Connector:            "cuj64mail",
 					Account:              "work",
-					FirstSeenAt:          now.Add(-24 * time.Hour).Format(time.RFC3339),
-					LastPolledAt:         now.Add(-5 * time.Hour).Format(time.RFC3339),
-					LastSuccessfulPollAt: now.Add(-5 * time.Hour).Format(time.RFC3339),
-					CooldownUntil:        now.Add(2 * time.Hour).Format(time.RFC3339),
+					FirstSeenAt:          staleNow.Add(-24 * time.Hour).Format(time.RFC3339),
+					LastPolledAt:         staleNow.Add(-5 * time.Hour).Format(time.RFC3339),
+					LastSuccessfulPollAt: staleNow.Add(-5 * time.Hour).Format(time.RFC3339),
+					CooldownUntil:        staleNow.Add(2 * time.Hour).Format(time.RFC3339),
 					CooldownCode:         "rate_limited",
 					LastStatus:           "ok",
 				},
@@ -588,9 +597,9 @@ esac`
 		for i := 0; i < 3; i++ {
 			metrics.Count(env.vaultDir, "proactive.funnel.dropped_gate", 1, metrics.Attr("source", "test"))
 		}
-		saveTriggerCursorErrorsForE2E(t, env.vaultDir, "sleep-consolidate", 3, "simulated nightly crash", now)
+		saveTriggerCursorErrorsForE2E(t, env.vaultDir, "sleep-consolidate", 3, "simulated nightly crash", staleNow)
 
-		phMulti := kernel.EvaluatePipelineHealth(env.vaultDir, now)
+		phMulti := kernel.EvaluatePipelineHealth(env.vaultDir, staleNow)
 		for _, wantCode := range []string{"STALE", "GATE_KILL", "DREAM_STALLED"} {
 			if !hasCode(phMulti, wantCode) {
 				t.Fatalf("expected breach %s in PipelineHealth, got %+v", wantCode, phMulti.Breaches)
