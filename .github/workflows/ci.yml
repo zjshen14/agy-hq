@@ -8,14 +8,18 @@ on:
   pull_request:
     branches:
       - main
+  schedule:
+    # Daily off-peak non-top-of-hour Ubuntu run (11:23 UTC / 03:23 PST) to catch
+    # calendar/time-bomb drift without hitting GitHub's macOS arm64 runner starvation.
+    - cron: "23 11 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.event_name != 'schedule' }}
 
 jobs:
   guard:
@@ -33,8 +37,8 @@ jobs:
       - name: Detect whether Go code, hooks, skills, or CI config changed
         id: changes
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.ref }}" = "refs/heads/main" ]; then
-            echo "Always running full test & cross-build matrix on main or workflow_dispatch."
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            echo "Always running full test & cross-build matrix on main, schedule, or workflow_dispatch."
             echo "code_changed=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi

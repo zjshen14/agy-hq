@@ -22,10 +22,8 @@ on:
       - "README.md"
       - "AGENTS.md"
       - "templates/**/*.md"
-  schedule:
-    # Daily off-peak non-top-of-hour run (11:37 UTC / 03:37 PST) to avoid GitHub's :00
-    # cron thundering herd that delays scheduled macOS jobs into US morning peak traffic.
-    - cron: "37 11 * * *"
+  # Daily time-bomb checks run on Ubuntu in ci.yml so idle macOS runner starvation never
+  # produces false-alarm failure emails when no code was pushed.
   workflow_dispatch:
 
 permissions:
@@ -33,14 +31,15 @@ permissions:
 
 concurrency:
   group: ci-macos-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+  cancel-in-progress: true
 
 jobs:
   test-macos:
-    name: Unit (-race) & CUJ E2E (macos-15)
-    # Pin macos-15 (ARM64) rather than macos-latest (macos-26-arm64) which suffers chronic
-    # 15m runner-acquisition starvation while preserving 100% macOS ARM64 -race + CUJ coverage.
-    runs-on: macos-15
+    name: Unit (-race) & CUJ E2E (macos-15-intel)
+    # Pin macos-15-intel (x86_64) to avoid GitHub's free macOS arm64 pool capacity starvation
+    # while keeping 100% real macOS runtime, APFS, symlink, Chrome E2E, -race, and CUJ coverage
+    # (darwin/arm64 static compilation is verified on every push in ci.yml cross-build).
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - name: Checkout repository

@@ -433,9 +433,10 @@ func TestGateH2CPostTagVersionGuard(t *testing.T) {
 }
 
 // TestCIWorkflowAndTestHygieneContracts mechanically prevents recurring CI failure regressions:
-//  1. ci.yml must never single-commit diff (HEAD~1/HEAD^), never cancel main runs, and must enforce HQ_REQUIRE_BROWSER_E2E=1.
-//  2. macos.yml must preserve full -race + TestCUJ + HQ_REQUIRE_BROWSER_E2E=1 coverage, isolate schedule concurrency,
-//     avoid top-of-hour (:00) cron thundering herd, and avoid the starved macos-latest / macos-26 runner aliases.
+//  1. ci.yml must never single-commit diff (HEAD~1/HEAD^), never cancel main/schedule runs,
+//     run a daily off-peak (non-:00) schedule for calendar drift, and enforce HQ_REQUIRE_BROWSER_E2E=1.
+//  2. macos.yml must preserve full push/PR -race + TestCUJ + HQ_REQUIRE_BROWSER_E2E=1 coverage,
+//     avoid idle schedule cron noise, and avoid GitHub's starved macOS arm64 runner aliases.
 //  3. cmd/hq/*_test.go must share sharedTestHQBinary(t) instead of running redundant per-test `go build`.
 //  4. internal/rsi and internal/webui test functions must never mix hardcoded time.Date(202x) with live-clock Evaluate/handlers.
 func TestCIWorkflowAndTestHygieneContracts(t *testing.T) {
@@ -446,6 +447,7 @@ func TestCIWorkflowAndTestHygieneContracts(t *testing.T) {
 	reCancelMainUncond := regexp.MustCompile(`(?m)^\s*cancel-in-progress:\s*true\s*$`)
 	reTopOfHourCron := regexp.MustCompile(`(?m)cron:\s*["']0\s`)
 	reRunsOnLine := regexp.MustCompile(`(?m)^\s*runs-on:\s*(.+)$`)
+	reScheduleKey := regexp.MustCompile(`(?m)^\s*schedule:\s*$`)
 	reHardcodedDate := regexp.MustCompile(`time\.Date\(202[0-9],\s*\d+,\s*\d+`)
 	reTestFuncSplit := regexp.MustCompile(`(?m)^func (Test\w+)\(`)
 
@@ -458,12 +460,18 @@ func TestCIWorkflowAndTestHygieneContracts(t *testing.T) {
 		t.Fatalf("ci.yml regressed to single-commit HEAD~1/HEAD^ diff; multi-commit pushes/PRs can silently skip tests")
 	}
 	if reCancelMainUncond.MatchString(ciText) {
-		t.Fatalf("ci.yml sets unconditional cancel-in-progress: true; main runs must never be cancelled by follow-up commits")
+		t.Fatalf("ci.yml sets unconditional cancel-in-progress: true; main and schedule runs must never be cancelled")
+	}
+	if !reScheduleKey.MatchString(ciText) {
+		t.Fatalf("ci.yml must run a daily schedule on ubuntu-latest to detect calendar/time-bomb drift without macOS runner starvation")
+	}
+	if reTopOfHourCron.MatchString(ciText) {
+		t.Fatalf("ci.yml schedule uses congested top-of-hour (:00) cron; pick a non-zero off-peak minute")
 	}
 	if !reBrowserE2E.MatchString(ciText) {
 		t.Fatalf("ci.yml must set HQ_REQUIRE_BROWSER_E2E: \"1\" so headless Chrome E2E cannot silently skip")
 	}
-	for _, required := range []string{"go test -race -count=1", `^TestCUJ`, "darwin/arm64", "refs/heads/main"} {
+	for _, required := range []string{"go test -race -count=1", `^TestCUJ`, "darwin/arm64", "refs/heads/main", "github.event_name"} {
 		if !strings.Contains(ciText, required) {
 			t.Fatalf("ci.yml missing required coverage/guard token %q", required)
 		}
@@ -480,20 +488,20 @@ func TestCIWorkflowAndTestHygieneContracts(t *testing.T) {
 	}
 	for _, m := range runsOnMatches {
 		val := strings.TrimSpace(m[1])
-		if strings.Contains(val, "macos-latest") || strings.Contains(val, "macos-26") {
-			t.Fatalf("macos.yml uses starved runner label %q; pin an explicit stable ARM64 pool such as macos-15", val)
+		if strings.Contains(val, "macos-latest") || strings.Contains(val, "macos-26") || val == "macos-15" {
+			t.Fatalf("macos.yml uses starved macOS arm64 runner label %q; use macos-15-intel (or a dedicated non-starved pool)", val)
 		}
 	}
-	if reTopOfHourCron.MatchString(macText) {
-		t.Fatalf("macos.yml schedule uses congested top-of-hour (:00) cron; pick a non-zero off-peak minute to avoid GitHub Actions cron thundering herd")
+	if reScheduleKey.MatchString(macText) {
+		t.Fatalf("macos.yml must not define an idle daily schedule (daily time-bomb checks belong on Ubuntu ci.yml to avoid false-alarm runner timeouts)")
 	}
 	if !reBrowserE2E.MatchString(macText) {
 		t.Fatalf("macos.yml must set HQ_REQUIRE_BROWSER_E2E: \"1\" so macOS Chrome E2E cannot silently skip")
 	}
 	if !strings.Contains(macText, "github.event_name") {
-		t.Fatalf("macos.yml concurrency group must include github.event_name so scheduled runs and main pushes never cancel each other")
+		t.Fatalf("macos.yml concurrency group must include github.event_name")
 	}
-	for _, required := range []string{"go test -race -count=1", `^TestCUJ`, "push:", "pull_request:", "schedule:"} {
+	for _, required := range []string{"go test -race -count=1", `^TestCUJ`, "push:", "pull_request:", "workflow_dispatch:"} {
 		if !strings.Contains(macText, required) {
 			t.Fatalf("macos.yml missing required coverage/trigger token %q", required)
 		}
