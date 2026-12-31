@@ -111,9 +111,35 @@ func (l *LimitTrackingReader) Read(p []byte) (int, error) {
 	if int64(len(p)) > rem {
 		p = p[:int(rem)]
 	}
-	k, err := l.r.Read(p)
-	l.n += int64(k)
-	return k, err
+	// Coalesce small underlying reads (e.g., net/http's 4 KiB bufio chunks or 16 KiB macOS pipes)
+	// when the caller requests a larger buffer. Go's streaming encoding/json/jsontext decoder grows
+	// its token buffer for large strings and shifts/copies unread bytes on every fetch() call;
+	// returning tiny chunks into a multi-MiB buffer triggers O(N^2/chunk) copy/TSan overhead.
+	if len(p) <= 4096 {
+		k, err := l.r.Read(p)
+		l.n += int64(k)
+		return k, err
+	}
+	total := 0
+	zeroReads := 0
+	for total < len(p) {
+		k, err := l.r.Read(p[total:])
+		if k > 0 {
+			total += k
+			l.n += int64(k)
+			zeroReads = 0
+		}
+		if err != nil {
+			return total, err
+		}
+		if k == 0 {
+			zeroReads++
+			if zeroReads >= 100 {
+				return total, io.ErrNoProgress
+			}
+		}
+	}
+	return total, nil
 }
 
 // Exceeded reports whether the underlying reader emitted at least one byte beyond maxBytes.

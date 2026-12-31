@@ -95,6 +95,17 @@ func clipBase64URLString(raw string, maxDecodedBytes int) (clipped string, wasCl
 	if len(raw) <= maxChars {
 		return raw, false
 	}
+	// Fast path: standard Gmail API base64url strings contain no whitespace, so we can slice
+	// directly in O(1) without allocating or looping byte-by-byte across multi-hundred-KiB parts.
+	// Use strings.IndexByte (SIMD bytealg assembly) instead of strings.IndexAny (Go byte loop).
+	prefix := raw[:maxChars+1]
+	if strings.IndexByte(prefix, ' ') < 0 &&
+		strings.IndexByte(prefix, '\n') < 0 &&
+		strings.IndexByte(prefix, '\r') < 0 &&
+		strings.IndexByte(prefix, '\t') < 0 {
+		n := (maxChars / 4) * 4
+		return raw[:n], true
+	}
 	buf := make([]byte, 0, maxChars)
 	for i := 0; i < len(raw); i++ {
 		c := raw[i]
@@ -345,13 +356,13 @@ func readJSONStringSlice(dec *json.Decoder, maxItems int) ([]string, error) {
 }
 
 type mimePartAcc struct {
-	plain      string
-	hasPlain   bool
-	plainTrunc bool
-	html       string
-	hasHTML    bool
-	htmlTrunc  bool
-	headers    []RawMIMEHeader
+	plain       string
+	hasPlain    bool
+	plainTrunc  bool
+	htmlRaw     string
+	htmlClipped bool
+	hasHTML     bool
+	headers     []RawMIMEHeader
 }
 
 func capRetainedMailHeader(lowerName, rawVal string) (string, bool) {
@@ -598,13 +609,11 @@ func decodeMIMEPartStream(dec *json.Decoder, isRoot bool, depth int, acc *mimePa
 			acc.hasPlain = true
 			acc.plainTrunc = trunc
 		}
-	} else if mt == "text/html" && bodyData != "" && !acc.hasHTML && !acc.hasPlain {
-		htmlBody, trunc := decodeBase64URLPrefix(bodyData, perMsgCap, bodyDataClipped)
-		if htmlBody != "" {
-			acc.html = htmlBody
-			acc.hasHTML = true
-			acc.htmlTrunc = trunc
-		}
+	} else if mt == "text/html" && strings.TrimSpace(bodyData) != "" && !acc.hasHTML && !acc.hasPlain {
+		// Defer base64url decoding of HTML until decodeGmailMessageObj confirms no text/plain part exists.
+		acc.htmlRaw = bodyData
+		acc.htmlClipped = bodyDataClipped
+		acc.hasHTML = true
 	}
 
 	if !acc.hasPlain && childAcc.hasPlain {
@@ -613,14 +622,14 @@ func decodeMIMEPartStream(dec *json.Decoder, isRoot bool, depth int, acc *mimePa
 		acc.plainTrunc = childAcc.plainTrunc
 	}
 	if !acc.hasPlain && !acc.hasHTML && childAcc.hasHTML {
-		acc.html = childAcc.html
+		acc.htmlRaw = childAcc.htmlRaw
+		acc.htmlClipped = childAcc.htmlClipped
 		acc.hasHTML = true
-		acc.htmlTrunc = childAcc.htmlTrunc
 	}
 	if acc.hasPlain {
-		acc.html = ""
+		acc.htmlRaw = ""
+		acc.htmlClipped = false
 		acc.hasHTML = false
-		acc.htmlTrunc = false
 	}
 	return nil
 }
@@ -729,9 +738,12 @@ func decodeGmailMessageObj(dec *json.Decoder, perMsgCap int) (RawMailMessage, er
 		rm.BodyTruncated = mimeAcc.plainTrunc
 	case topHTML != "":
 		rm.HTMLBody, rm.BodyTruncated = trimUTF8Bytes(topHTML, perMsgCap, mailStreamTruncMarker)
-	case mimeAcc.hasHTML && mimeAcc.html != "":
-		rm.HTMLBody = mimeAcc.html
-		rm.BodyTruncated = mimeAcc.htmlTrunc
+	case mimeAcc.hasHTML && mimeAcc.htmlRaw != "":
+		htmlBody, trunc := decodeBase64URLPrefix(mimeAcc.htmlRaw, perMsgCap, mimeAcc.htmlClipped)
+		if htmlBody != "" {
+			rm.HTMLBody = htmlBody
+			rm.BodyTruncated = trunc
+		}
 	}
 	return rm, nil
 }

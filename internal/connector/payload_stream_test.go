@@ -586,3 +586,65 @@ func trustVaultBinForTest(vaultDir string) error {
 	}
 	return extension.ApplyTrustBundle(vaultDir, b)
 }
+
+type chunkedByteReader struct {
+	data  []byte
+	chunk int
+	off   int
+}
+
+func (c *chunkedByteReader) Read(p []byte) (int, error) {
+	if c.off >= len(c.data) {
+		return 0, io.EOF
+	}
+	n := c.chunk
+	if n > len(p) {
+		n = len(p)
+	}
+	if rem := len(c.data) - c.off; n > rem {
+		n = rem
+	}
+	copy(p[:n], c.data[c.off:c.off+n])
+	c.off += n
+	return n, nil
+}
+
+func TestLimitTrackingReaderCoalescesLargeReadsAndClipBase64Parity(t *testing.T) {
+	// 1. Coalescing: a 4 KiB-chunked source read into a 64 KiB buffer fills in a single Read() call
+	// (preventing O(N^2/chunk) jsontext fetch shifts under -race) while preserving exact-limit & overflow semantics.
+	const limit = 64 * 1024
+	exactData := bytes.Repeat([]byte("A"), limit)
+	trExact := NewLimitTrackingReader(&chunkedByteReader{data: exactData, chunk: 4096}, limit, nil)
+	buf := make([]byte, limit)
+	n, err := trExact.Read(buf)
+	if err != nil || n != limit {
+		t.Fatalf("expected coalesced full read of %d bytes, got n=%d err=%v", limit, n, err)
+	}
+	n2, err2 := trExact.Read(buf[:1])
+	if n2 != 0 || !errors.Is(err2, io.EOF) || trExact.Exceeded() {
+		t.Fatalf("expected exact-limit EOF without overflow, got n=%d err=%v exceeded=%v", n2, err2, trExact.Exceeded())
+	}
+
+	overData := bytes.Repeat([]byte("B"), limit+1)
+	exceededCalled := false
+	trOver := NewLimitTrackingReader(&chunkedByteReader{data: overData, chunk: 4096}, limit, func() {
+		exceededCalled = true
+	})
+	n, err = trOver.Read(buf)
+	if err != nil || n != limit {
+		t.Fatalf("expected coalesced read up to limit %d, got n=%d err=%v", limit, n, err)
+	}
+	n2, err2 = trOver.Read(buf[:1])
+	if n2 != 0 || !errors.Is(err2, io.EOF) || !trOver.Exceeded() || !exceededCalled {
+		t.Fatalf("expected limit+1 overflow on probe, got n=%d err=%v exceeded=%v cb=%v", n2, err2, trOver.Exceeded(), exceededCalled)
+	}
+
+	// 2. clipBase64URLString fast path (no whitespace) matches whitespace-containing slow path.
+	plain := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("hello-world-"), 64))
+	fastClip, fastTrunc := clipBase64URLString(plain, 64)
+	withWS := plain[:20] + "\r\n " + plain[20:]
+	slowClip, slowTrunc := clipBase64URLString(withWS, 64)
+	if !fastTrunc || !slowTrunc || fastClip != slowClip {
+		t.Fatalf("clipBase64URLString fast/slow mismatch: fast=(%d,%v) slow=(%d,%v)", len(fastClip), fastTrunc, len(slowClip), slowTrunc)
+	}
+}
