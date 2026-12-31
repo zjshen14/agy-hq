@@ -980,10 +980,17 @@ func TestBackgroundReadOnly_PreToolLatencyP95Under50ms(t *testing.T) {
 	}
 	sort.Slice(durations, func(i, j int) bool { return durations[i] < durations[j] })
 	p95 := durations[int(float64(len(durations))*0.95)-1]
-	if p95 >= 50*time.Millisecond {
-		t.Fatalf("PreToolUse p95 latency %v exceeded 50ms SLO (max=%v)", p95, durations[len(durations)-1])
+	// Production 50ms p95 SLO is enforced strictly on uninstrumented (!race) builds;
+	// under -race (TSan 5-10x overhead + parallel package contention on CI VMs), still run all
+	// 80 iterations for race detection and guard only against pathological stalls (>=500ms).
+	slo := 50 * time.Millisecond
+	if raceDetectorEnabled {
+		slo = 500 * time.Millisecond
 	}
-	t.Logf("ProfileBackgroundReadOnly PreToolUse latency: p50=%v p95=%v max=%v", durations[len(durations)/2], p95, durations[len(durations)-1])
+	if p95 >= slo {
+		t.Fatalf("PreToolUse p95 latency %v exceeded %v SLO (race=%v, max=%v)", p95, slo, raceDetectorEnabled, durations[len(durations)-1])
+	}
+	t.Logf("ProfileBackgroundReadOnly PreToolUse latency (race=%v): p50=%v p95=%v max=%v", raceDetectorEnabled, durations[len(durations)/2], p95, durations[len(durations)-1])
 }
 
 func TestBackgroundReadOnly_Gate2SecurityRegressions_LayerAGit(t *testing.T) {

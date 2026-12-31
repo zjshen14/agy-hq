@@ -62,5 +62,8 @@ jobs:
         run: |
           go test -race -count=1 ./cmd/... $(go list ./internal/... | grep -v '/internal/e2e$')
 
+      - name: Verify production PreToolUse p95 latency SLO (<50ms, isolated non-race)
+        run: go test -v -count=1 ./internal/hooks -run "^TestBackgroundReadOnly_PreToolLatencyP95Under50ms$"
+
       - name: Run Critical User Journeys (CUJ) E2E Acceptance Suite
         run: go test -v -count=1 ./internal/e2e -run "^TestCUJ"
