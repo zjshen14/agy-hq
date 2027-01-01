@@ -239,11 +239,13 @@ func sensitiveMaskDirs(vaultDir string) []string {
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		for _, rel := range []string{
+			".xurl",
 			".ssh",
 			".gnupg",
 			".aws",
 			filepath.Join(".config", "gcloud"),
 			filepath.Join(".config", "gh"),
+			filepath.Join(".gemini", "config", "plugins"),
 		} {
 			dirs = appendUniquePathWithCanonical(dirs, seen, filepath.Join(home, rel))
 		}
@@ -251,7 +253,22 @@ func sensitiveMaskDirs(vaultDir string) []string {
 	return dirs
 }
 
-// BuildBwrapArgs constructs deterministic Bubblewrap arguments masking local/private/ and host credential directories.
+// vaultWorktree returns workDir if it is a directory below <vault>/worktrees, where tasks edit code, and "" otherwise.
+func vaultWorktree(absVault, workDir string) string {
+	if strings.TrimSpace(workDir) == "" {
+		return ""
+	}
+	absW, err := filepath.Abs(workDir)
+	if err != nil || !strings.HasPrefix(absW, filepath.Join(absVault, "worktrees")+string(filepath.Separator)) {
+		return ""
+	}
+	if st, err := os.Stat(absW); err != nil || !st.IsDir() {
+		return ""
+	}
+	return absW
+}
+
+// BuildBwrapArgs constructs deterministic Bubblewrap arguments masking Vault and host credential paths.
 func BuildBwrapArgs(vaultDir, workDir string, networkIsolated bool, argv []string) []string {
 	args := []string{
 		"--die-with-parent",
@@ -272,21 +289,30 @@ func BuildBwrapArgs(vaultDir, workDir string, networkIsolated bool, argv []strin
 	}
 	if strings.TrimSpace(vaultDir) != "" {
 		if absV, err := filepath.Abs(vaultDir); err == nil {
-			for _, writableSub := range []string{"notes", "memory", "inbox"} {
-				p := filepath.Join(absV, writableSub)
-				if st, sErr := os.Stat(p); sErr == nil && st.IsDir() {
-					args = append(args, "--bind", p, p)
+			if st, sErr := os.Stat(absV); sErr == nil && st.IsDir() {
+				args = append(args, "--ro-bind", absV, absV)
+				for _, sub := range []string{"notes", "inbox"} {
+					p := filepath.Join(absV, sub)
+					if subSt, subErr := os.Stat(p); subErr == nil && subSt.IsDir() {
+						args = append(args, "--bind", p, p)
+					}
+				}
+				if wt := vaultWorktree(absV, workDir); wt != "" {
+					args = append(args, "--bind", wt, wt)
 				}
 			}
 		}
 	}
 	// Mount empty tmpfs over sensitive directories AFTER any broader binds so credentials are invisible.
-	for _, maskDir := range sensitiveMaskDirs(vaultDir) {
-		if lstat, lErr := os.Lstat(maskDir); lErr == nil && lstat.Mode()&os.ModeSymlink != 0 {
+	for _, maskPath := range sensitiveMaskDirs(vaultDir) {
+		lstat, lErr := os.Lstat(maskPath)
+		if lErr != nil || lstat.Mode()&os.ModeSymlink != 0 {
 			continue
 		}
-		if st, err := os.Stat(maskDir); err == nil && st.IsDir() {
-			args = append(args, "--tmpfs", maskDir)
+		if lstat.IsDir() {
+			args = append(args, "--tmpfs", maskPath)
+		} else if lstat.Mode().IsRegular() {
+			args = append(args, "--ro-bind", "/dev/null", maskPath)
 		}
 	}
 	if strings.TrimSpace(workDir) != "" {
@@ -300,16 +326,35 @@ func BuildBwrapArgs(vaultDir, workDir string, networkIsolated bool, argv []strin
 }
 
 // BuildSeatbeltProfile generates an inline macOS sandbox-exec SBPL profile denying reads/writes to credential paths.
-func BuildSeatbeltProfile(vaultDir string, networkIsolated bool) string {
+func BuildSeatbeltProfile(vaultDir, workDir string, networkIsolated bool) string {
 	var sb strings.Builder
 	sb.WriteString("(version 1)\n(allow default)\n")
 	if networkIsolated {
 		sb.WriteString("(deny network*)\n")
 	}
-	for _, maskDir := range sensitiveMaskDirs(vaultDir) {
-		escaped := strings.ReplaceAll(maskDir, `\`, `\\`)
-		escaped = strings.ReplaceAll(escaped, `"`, `\"`)
-		sb.WriteString(fmt.Sprintf("(deny file-read* file-write* (subpath %q))\n", escaped))
+	if strings.TrimSpace(vaultDir) != "" {
+		if absV, err := filepath.Abs(vaultDir); err == nil {
+			vaultPaths := appendUniquePathWithCanonical(nil, map[string]bool{}, absV)
+			for _, vaultPath := range vaultPaths {
+				sb.WriteString(fmt.Sprintf("(deny file-write* (subpath %q))\n", vaultPath))
+			}
+			writable := []string{filepath.Join(absV, "notes"), filepath.Join(absV, "inbox")}
+			if wt := vaultWorktree(absV, workDir); wt != "" {
+				writable = append(writable, wt)
+			}
+			for _, dir := range writable {
+				for _, writablePath := range appendUniquePathWithCanonical(nil, map[string]bool{}, dir) {
+					sb.WriteString(fmt.Sprintf("(allow file-write* (subpath %q))\n", writablePath))
+				}
+			}
+		}
+	}
+	for _, maskPath := range sensitiveMaskDirs(vaultDir) {
+		filter := "subpath"
+		if st, err := os.Stat(maskPath); err == nil && !st.IsDir() {
+			filter = "literal"
+		}
+		sb.WriteString(fmt.Sprintf("(deny file-read* file-write* (%s %q))\n", filter, maskPath))
 	}
 	return sb.String()
 }
@@ -358,7 +403,7 @@ func BuildCommand(ctx context.Context, vaultDir, workDir string, networkIsolated
 		cmd.Env = cleanEnv
 		return cmd, true, nil
 	case "sandbox-exec":
-		profile := BuildSeatbeltProfile(vaultDir, networkIsolated)
+		profile := BuildSeatbeltProfile(vaultDir, workDir, networkIsolated)
 		sbArgs := append([]string{"-p", profile}, argv...)
 		cmd := exec.CommandContext(ctx, cap.Binary, sbArgs...)
 		if workDir != "" {

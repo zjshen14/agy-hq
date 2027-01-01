@@ -3989,6 +3989,39 @@ func TestCUJ29_UnattendedAutoGrayZoneGuardSandboxAndOutboxEval(t *testing.T) {
 	if !strings.Contains(sbEnvOut, "LC_ALL=C") || !strings.Contains(sbEnvOut, "HQ_VAULT_DIR=") {
 		t.Fatalf("expected allowlisted env vars (LC_ALL, HQ_VAULT_DIR) to pass through hq exec-sandboxed, got:\n%s", sbEnvOut)
 	}
+	for _, dir := range []string{filepath.Join(env.vaultDir, "notes"), filepath.Join(env.vaultDir, "inbox")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, content := range map[string]string{"MEMORY.md": "trusted-memory", "config.yaml": "sandbox: protected"} {
+		if err := os.WriteFile(filepath.Join(env.vaultDir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	memoryContents, err := os.ReadFile(filepath.Join(env.vaultDir, "MEMORY.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	configContents, err := os.ReadFile(filepath.Join(env.vaultDir, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sbVaultCheck, err := env.runWithEnv("", nil, "exec-sandboxed", "--workdir="+env.rootDir, "--", "sh", "-c", `test "$(cat "$1/MEMORY.md")" = "$2" || exit 1
+ test "$(cat "$1/config.yaml")" = "$3" || exit 1
+ printf note > "$1/notes/sandbox-caller-check.md" || exit 1
+ printf inbox > "$1/inbox/sandbox-caller-check.txt" || exit 1
+ if printf changed > "$1/MEMORY.md" 2>/dev/null; then exit 1; fi
+ if printf changed > "$1/config.yaml" 2>/dev/null; then exit 1; fi
+	echo VAULT_BOUNDARY_ENFORCED`, "sh", env.vaultDir, strings.TrimSpace(string(memoryContents)), strings.TrimSpace(string(configContents)))
+	if err != nil || !strings.Contains(sbVaultCheck, "VAULT_BOUNDARY_ENFORCED") {
+		t.Fatalf("hq exec-sandboxed did not protect Vault files while allowing notes/inbox writes: err=%v out=%s", err, sbVaultCheck)
+	}
+	for _, path := range []string{filepath.Join(env.vaultDir, "notes", "sandbox-caller-check.md"), filepath.Join(env.vaultDir, "inbox", "sandbox-caller-check.txt")} {
+		if err := os.Remove(path); err != nil {
+			t.Fatalf("remove sandbox test file %s: %v", path, err)
+		}
+	}
 
 	// 4. Verify `hq outbox eval --json` passes 100% of signal-to-noise benchmark cases
 	evalOut, err := env.run("", "outbox", "eval", "--json")
