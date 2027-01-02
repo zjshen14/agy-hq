@@ -247,7 +247,7 @@ agy-hq/                                # LAYER 1: Open-Source Agent OS (Tracked 
 | **Memory & RSI Engine** | `./bin/hq memory status / topics / entities / search` | Inspect 4-layer memory hierarchy, Wiki pages, Entity Dossiers, and BM25 search |
 | | `./bin/hq memory lookup / add-entity / profile <get\|set\|unset>` | On-demand dossier lookup (`< 5ms`) and private household profile autofill |
 | | `./bin/hq memory forget "<query>" [--block-pii]` | Cascading 4-layer surgical scrub across facts, `MEMORY.md`, topics, entities, and notes |
-| | `./bin/hq memory dream-plan / eval / verify-transcript / commit` | Dreaming precheck, `F1`–`F4` memory eval, transcript verification, and Vault commit |
+| | `./bin/hq memory dream-plan / eval / verify-transcript / commit` | Dream precheck (`ruleReview` lists new fact IDs and permanent rules), `F1`–`F4` memory eval, transcript verification, and Vault commit |
 | | `./bin/hq memory add-fact / prune-fact / compact` | Record, soft-prune, or compact scoped bi-temporal facts with provenance |
 | | `./bin/hq rsi mine / record-correction / context` | Mine 0-token friction events, record user corrections, and inspect scrubbed RSI evidence packets |
 | | `./bin/hq rsi calibrate [--json]` | Check all four verifier gates in temporary vaults without model calls. Exits nonzero for a missed rejection, wrong reason or gate, rejected clean control, or setup error. JSON lists `caught`, `total` (bad edits only), and `failures` (including clean controls). |

@@ -61,8 +61,9 @@ func registerDreamKernelHooks(rootDir string) {
 	kernel.RegisteredDreamHealthSummary = vault.FormatDreamRunHealth
 	kernel.RegisteredDreamPrestage = func(vaultDir, eventID string, now time.Time) (string, error) {
 		_, pktDir, err := vault.StageDreamPacket(vaultDir, vault.StageDreamPacketOptions{
-			EventID: eventID,
-			Now:     now,
+			RepoRoot: rootDir,
+			EventID:  eventID,
+			Now:      now,
 			RunObsReconcile: func() (int, error) {
 				return obs.ReconcileSubagentAttribution(vaultDir)
 			},
@@ -93,7 +94,7 @@ func requireAutoDreamHolder(vaultDir, verb string) {
 	_ = vault.TouchDreamRunHeartbeat(vaultDir, callerConv, time.Now().UTC())
 }
 
-func runMemoryDreamCLI(vaultDir string, args []string) {
+func runMemoryDreamCLI(rootDir, vaultDir string, args []string) {
 	sub := "status"
 	rest := args
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -192,11 +193,12 @@ func runMemoryDreamCLI(vaultDir string, args []string) {
 			}
 		}
 		plan, err := vault.BuildDreamPlan(vaultDir, vault.DreamPlanOptions{
-			Since:   since,
-			Until:   planUntil,
-			Now:     planNow,
-			Limit:   *limit,
-			Compact: !*full,
+			RepoRoot: rootDir,
+			Since:    since,
+			Until:    planUntil,
+			Now:      planNow,
+			Limit:    *limit,
+			Compact:  !*full,
 		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "hq memory dream begin failed: %v\n", err)
@@ -372,10 +374,11 @@ func runMemoryDreamStageCLI(rootDir, vaultDir string, rest []string) {
 	}
 
 	opts := vault.StageDreamPacketOptions{
-		EventID: evID,
-		Since:   since,
-		Now:     now,
-		Limit:   *limit,
+		RepoRoot: rootDir,
+		EventID:  evID,
+		Since:    since,
+		Now:      now,
+		Limit:    *limit,
 	}
 	if !*skipAux {
 		opts.RunObsReconcile = func() (int, error) {
