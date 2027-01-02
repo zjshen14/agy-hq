@@ -31,6 +31,7 @@ var StarterSkillSlugs = []string{
 	"thesis-check",
 	"filing-diff",
 	"work-ahead-prep",
+	"weekly-review",
 }
 
 // SkillInfo describes an installed or available skill across Core OS and Vault User Space.

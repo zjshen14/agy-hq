@@ -96,7 +96,7 @@ agy-hq/                                # LAYER 1: Open-Source Agent OS (Tracked 
 ├── AGENTS.md                          # Contributor, RFC & CI engineering rules for agy-hq
 ├── cmd/hq/                            # Single static Go CLI entrypoint (zero external dependencies)
 ├── internal/                          # Pure-stdlib Go microkernel (approvals, authz, brief, channels, ci, connector, delegates, events, extension, gchat, hooks, kernel, living, mobile, monitors, needsme, obs, offer, outbox, plugin, proactive, pulse, radar, redact, routing, rsi, sandbox, store, taint, timers, transcript, vault, version, voice, watcher, webui, workspace, worktree, ws, yamlmini, etc.)
-├── templates/                         # Embedded (//go:embed) starter blueprints, 8 opt-in skill templates (skills/), connectors & sidecar
+├── templates/                         # Embedded (//go:embed) starter blueprints, 9 opt-in skill templates (skills/), connectors & sidecar
 ├── docs/                              # PRDs (0001–0003), technical RFCs (0001–0046), ADRs (0001–0006), operator guides (`guides/`) & research archive (01–38)
 ├── assets/branding/                   # Official Asymmetric Wing Cradle icon pack & social preview
 ├── .agents/
@@ -119,7 +119,7 @@ agy-hq/                                # LAYER 1: Open-Source Agent OS (Tracked 
 
 ## Built-In Skills
 
-`agy-hq` is **100% general-purpose out of the box**—you can ask it to debug any repository, write an essay, or plan a trip without pre-registering workflows. Following [RFC-0019](docs/design/0019-two-tier-rsi-vault-overlay.md), skills are separated into **3 Core OS Skills** (bundled cleanly with the plugin and upgraded atomically via `hq upgrade`) and **8 Opt-In Starter Templates** (`templates/skills/`, installed into your private `local/skills/` Vault via `./bin/hq skill add <name|--all>`):
+`agy-hq` is **100% general-purpose out of the box**—you can ask it to debug any repository, write an essay, or plan a trip without pre-registering workflows. Following [RFC-0019](docs/design/0019-two-tier-rsi-vault-overlay.md), skills are separated into **3 Core OS Skills** (bundled cleanly with the plugin and upgraded atomically via `hq upgrade`) and **9 Opt-In Starter Templates** (`templates/skills/`, installed into your private `local/skills/` Vault via `./bin/hq skill add <name|--all>`):
 
 ### Core OS Harness Skills (`.agents/plugins/agy-hq/skills/`)
 
@@ -141,6 +141,7 @@ agy-hq/                                # LAYER 1: Open-Source Agent OS (Tracked 
 | [`ledger-ingest`](templates/skills/ledger-ingest/SKILL.md) | Parses bank CSV/OFX drops from `local/inbox/` into double-entry Beancount/hledger postings | Enforces zero-balance accounting integrity inside `local/private/ledger/` |
 | [`work-ahead-prep`](templates/skills/work-ahead-prep/SKILL.md) | Trusted local reversible work-ahead preparation for owner-authored pulse triggers (`D1`/`D7`/`D9`) | Restricted to allowlisted untainted detectors; outputs structured briefs only |
 | [`tax-prep`](templates/skills/tax-prep/SKILL.md) | Extracts W-2, 1099, 1098, and K-1 forms into checklists and deterministic tax workpapers | Confined to `local/private/taxes/` with script-verified arithmetic |
+| [`weekly-review`](templates/skills/weekly-review/SKILL.md) | Friday/Sunday wrap-up of tasks, worktrees, goals, `WaitingOn` items, memory topics, and open ideas in one short note | Read-only on external channels; follow-ups staged via `hq propose` |
 
 ---
 

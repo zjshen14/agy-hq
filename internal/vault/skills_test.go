@@ -149,3 +149,38 @@ func TestMigrateV8ToV9_SeedsOnlyActiveExistingStarters(t *testing.T) {
 		t.Fatalf("expected inactive filing-diff NOT to be seeded on v8->v9 migration")
 	}
 }
+
+// Every starter must install from the embedded templates and be listed under its
+// own name, or `hq skill add` and `hq skill list` disagree with templates/skills/.
+func TestStarterSkills_InstallFromEmbeddedTemplates(t *testing.T) {
+	vaultDir := t.TempDir()
+	if _, err := Init(vaultDir, ""); err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+	for _, slug := range StarterSkillSlugs {
+		changed, dst, err := AddStarterSkill(vaultDir, "", slug, false)
+		if err != nil || !changed {
+			t.Fatalf("AddStarterSkill(%s) failed: changed=%v err=%v", slug, changed, err)
+		}
+		body, err := os.ReadFile(dst)
+		if err != nil {
+			t.Fatalf("read %s: %v", dst, err)
+		}
+		if !strings.HasPrefix(string(body), "---\nname: "+slug+"\ndescription:") {
+			t.Errorf("%s: frontmatter does not start with its own name and a description", slug)
+		}
+	}
+	infos, err := ListSkills(t.TempDir(), vaultDir, "")
+	if err != nil {
+		t.Fatalf("ListSkills failed: %v", err)
+	}
+	tiers := map[string]string{}
+	for _, info := range infos {
+		tiers[info.Name] = info.Tier
+	}
+	for _, slug := range append([]string{"weekly-review"}, StarterSkillSlugs...) {
+		if tiers[slug] != "vault-starter" {
+			t.Errorf("%s: tier = %q, want vault-starter", slug, tiers[slug])
+		}
+	}
+}

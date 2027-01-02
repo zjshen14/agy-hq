@@ -26,7 +26,7 @@ When you ask the agent to do something brand new (e.g., *"Write a technical blog
 
 ## 3. Core OS & Opt-In Starter Skills
 
-While the agent can handle any request out of the box, `agy-hq` ships **3 Core OS Harness Skills** in `.agents/plugins/agy-hq/skills/` plus **8 Opt-In User-Space Starter Templates** in `templates/skills/` (installed into `<vault>/skills/` via `hq skill add <name|--all>`):
+While the agent can handle any request out of the box, `agy-hq` ships **3 Core OS Harness Skills** in `.agents/plugins/agy-hq/skills/` plus **9 Opt-In User-Space Starter Templates** in `templates/skills/` (installed into `<vault>/skills/` via `hq skill add <name|--all>`):
 
 | Skill | Location | What It Automates | Built-In Verification & Guardrails |
 | :--- | :--- | :--- | :--- |
@@ -41,3 +41,4 @@ While the agent can handle any request out of the box, `agy-hq` ships **3 Core O
 | **[`filing-diff`](../../templates/skills/filing-diff/SKILL.md)** | Starter (`templates/skills/` → `<vault>/skills/`) | Performs section-by-section semantic diffs of consecutive SEC filings (10-K vs. prior 10-K, 10-Q vs. prior 10-Q). | Highlights risk-factor additions, accounting policy shifts, footnote changes, and MD&A tone shifts with verbatim quotes. |
 | **[`ledger-ingest`](../../templates/skills/ledger-ingest/SKILL.md)** | Starter (`templates/skills/` → `<vault>/skills/`) | Triggered when a bank CSV/OFX drops into `local/inbox/`; parses entries into double-entry postings in `local/private/ledger/`. | Enforces double-entry zero-balance integrity (`0.00` residual) via `bean-check` / `hledger` before staging changes. |
 | **[`tax-prep`](../../templates/skills/tax-prep/SKILL.md)** | Starter (`templates/skills/` → `<vault>/skills/`) | Tracks annual checklists in `local/private/taxes/` (W-2, 1099, 1098, K-1) and extracts fields from PDFs dropped into `local/inbox/`. | Uses deterministic scripts for bracket/estimate calculations; isolates `local/private/` from tainted sessions. |
+| **[`weekly-review`](../../templates/skills/weekly-review/SKILL.md)** | Starter (`templates/skills/` → `<vault>/skills/`) | Reviews the week's tasks, worktrees, goals, overdue `WaitingOn` items, memory topics, and open ideas, and writes one short note to `local/notes/general/`. | Read-only on external channels; changes nothing without a yes; follow-ups require `hq propose`. |

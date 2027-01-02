@@ -292,7 +292,7 @@ agy-hq/                                # LAYER 1: Open-Source Agent OS (Root Git
 │   ├── worktree/                      # Isolated git worktree lifecycle manager
 │   ├── ws/                            # Pure-stdlib RFC 6455 WebSocket client/server for voice bridge (RFC-0034)
 │   └── yamlmini/                      # Zero-dependency minimal YAML parser/emitter
-├── templates/                         # Embedded (//go:embed) starter blueprints, 8 opt-in skills (skills/), connectors/ & sidecars/
+├── templates/                         # Embedded (//go:embed) starter blueprints, 9 opt-in skills (skills/), connectors/ & sidecars/
 ├── docs/                              # Documentation Hub (product/, design/, decisions/, guides/, research/)
 ├── .agents/
 │   ├── skills.json                    # Registers private <vault>/skills/ (local/skills) for Antigravity discovery
